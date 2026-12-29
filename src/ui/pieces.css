@@ -1,0 +1,10 @@
+.pc { display: block; width: 100%; height: 100%; }
+.pc path { stroke-linejoin: round; }
+.pc-w { --bd: #fbf6ea; --sh: #d8ccb6; --lt: #fff; --ol: #2b3142; --cut: #8b8272; }
+.pc-b { --bd: #38415a; --sh: #232a3d; --lt: #4c577459; --ol: #0d111b; --cut: #a9b5cf; }
+.pc .bd { fill: var(--bd); }
+.pc .sh { fill: var(--sh); }
+.pc .lt { fill: var(--lt); }
+.pc .cut { fill: var(--cut); }
+.pc .ln { fill: none; stroke: var(--ol); stroke-width: 2; opacity: .55; }
+.pc .ol { fill: none; stroke: var(--ol); stroke-width: 3; }

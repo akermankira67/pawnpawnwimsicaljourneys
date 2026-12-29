@@ -1,0 +1,27 @@
+/* Эффекты наборов. Сцена лежит сразу за слоем фигур и на время показа заменяет его. */
+.vfx { position: absolute; inset: 0; pointer-events: none; contain: strict; }
+.vfx * { pointer-events: none; }
+.vfx > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.layer:has(+ .vfx) { opacity: 0; }
+/* Карточка набора соперника: поверх неё, вне панели. */
+.vfx-card { position: fixed; z-index: 10; pointer-events: none; }
+.vfx-card svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* Табличка с причиной в спокойном режиме. */
+.vfx-note { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.vfx-note svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vfx-co .cell { background: none; box-shadow: none; }
+.vfx-co .cell::after, .vfx-co .cell:not(.check)::before { display: none; }
+.vs-t { font-family: 'Unbounded', 'Golos Text', sans-serif; font-weight: 500; }
+
+/* Перекраски фигуры: силуэт, пустой силуэт, контур, цвета сил. */
+.vs-ink { --bd: #17111f; --sh: #17111f; --lt: #17111f; --ol: #17111f; --cut: #17111f; }
+.vs-hollow { --bd: #fff; --sh: #fff; --lt: #fff; --ol: #211b29; --cut: #211b29; }
+.vs-gold { --bd: #ffd447; --sh: #e0a81f; --lt: #fff0b8; --ol: #48235f; --cut: #48235f; }
+.vs-teal { --bd: #55e6dc; --sh: #2fb3ab; --lt: #c6fffa; --ol: #17474a; --cut: #17474a; }
+.vs-rose { --bd: #ff89b3; --sh: #d95d8a; --lt: #ffd3e2; --ol: #211b29; --cut: #211b29; }
+.vs-red { --bd: #d72849; --sh: #9c1231; --lt: #ff7d93; --ol: #160e24; --cut: #160e24; }
+.vs-lilac { --bd: #b798ef; --sh: #7f64bd; --lt: #dccbff; --ol: #2c2347; --cut: #2c2347; }
+.vs-wire path { fill: none; }
+.vs-wire .ol, .vs-wire .ln { stroke: #55e6dc; stroke-width: 5; opacity: 1; paint-order: stroke; }
+.vs-wire .cut { stroke: #55e6dc; stroke-width: 3; }
+.vs-wire .bd { stroke: #17474a; stroke-width: 10; }

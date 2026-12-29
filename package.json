@@ -1,0 +1,61 @@
+{
+  "name": "rokada",
+  "productName": "PawnPawn Whimsical Journeys",
+  "version": "0.2.0",
+  "description": "Шахматы с наборами умений для двоих: напрямую между компьютерами",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "npm run build && node test/e2e.mjs && node test/e2e-powers.mjs",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --win dir && node scripts/uninstall-list.mjs && makensis -V2 scripts/installer.nsi",
+    "lab": "node scripts/lab.mjs",
+    "lab:check": "node scripts/lab.mjs --check"
+  },
+  "dependencies": {
+    "trystero": "^0.27.0"
+  },
+  "devDependencies": {
+    "@fontsource/golos-text": "^6.0.0",
+    "@fontsource/unbounded": "^6.0.1",
+    "chess.js": "^1.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "ws": "^8.23.4"
+  },
+  "build": {
+    "appId": "pawnpawn.whimsical.journeys",
+    "productName": "PawnPawn Whimsical Journeys",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.png",
+      "executableName": "PawnPawn"
+    },
+    "nsis": {
+      "oneClick": true,
+      "artifactName": "PawnPawn-Whimsical-Journeys-Setup-${version}.${ext}"
+    }
+  }
+}
