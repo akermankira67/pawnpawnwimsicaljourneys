@@ -1,0 +1,33 @@
+# Собирает установщик для Windows и публикует его в выпуске.
+# Запуск: тег вида v0.2.0 или кнопка «Run workflow» во вкладке Actions.
+name: Установщик для Windows
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:linux
+      - name: Выпуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=v$(node -p "require('./package.json').version")
+          EXE=$(ls release/*.exe)
+          if gh release view "$V" >/dev/null 2>&1; then
+            gh release upload "$V" "$EXE" --clobber
+          else
+            gh release create "$V" "$EXE" --target "$GITHUB_SHA" --title "PawnPawn Whimsical Journeys ${V#v}" --notes-file .github/release-notes.md
+          fi
