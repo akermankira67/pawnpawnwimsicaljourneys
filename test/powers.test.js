@@ -1,4 +1,4 @@
-// Независимая приёмка движка способностей. Ожидания взяты из docs/powers-task.md и docs/powers-contract.md, не из кода движка.
+// Независимая приёмка движка умений. Ожидания взяты из docs/powers-task.md и docs/powers-contract.md, не из кода движка.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -487,7 +487,7 @@ test('Откат не возвращает звезду', () => {
   assert.equal(P.status(S, 'w')[2].spent, true)
   no(S, use(2, 'g1f3'))
 })
-test('Откат не пересекает другую звёздную способность', () => {
+test('Откат не пересекает другую звёздное умение', () => {
   no(go(game(START, 'charge', 'gates'), 'e2e4', use(2, 'a8', 'b8')), use(2, 'd2d4'), 'звезда соперника')
   no(go(game(START, 'charge', 'charge'), 'e2e4', 'e7e5', use(2, 'd2d4')), use(2, 'd7d5'), 'чужой откат')
 })

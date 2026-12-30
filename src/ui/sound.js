@@ -1,19 +1,19 @@
 // Звуки синтезируются на месте, файлов нет.
 let ctx
-export const sound = { on: true }
+export const sound = { on: true, volume: 0.8 }
 function hit(at, freq, dur, gain, type = 'triangle') {
   const o = ctx.createOscillator(), g = ctx.createGain()
   o.type = type
   o.frequency.setValueAtTime(freq, at)
   o.frequency.exponentialRampToValueAtTime(freq * 0.6, at + dur)
-  g.gain.setValueAtTime(gain, at)
+  g.gain.setValueAtTime(Math.max(0.0001, gain * sound.volume / 0.8), at)
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
   o.connect(g).connect(ctx.destination)
   o.start(at)
   o.stop(at + dur)
 }
 export function play(kind) {
-  if (!sound.on) return
+  if (!sound.on || !sound.volume) return
   try {
     ctx ??= new AudioContext()
     if (ctx.state === 'suspended') ctx.resume()

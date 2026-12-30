@@ -41,6 +41,20 @@ test('строгая проверка действий и скрытие мин�
   const act = { p: 0, k: [12, 'e2e4'], h, s: 'ab' }
   assert.deepEqual(M.publicAct(act), { p: 0, k: [null, 'e2e4'], h }); assert.equal(act.k[0], 12)
 })
+test('grace: часы, снимок и возврат', () => {
+  const tc = { base: 60, inc: 0 }, m = M.createMatch(tc, null, { scenes: 'pause' })
+  for (const [u, t, grace] of [['e2e4', 0, 0], ['e7e5', 1000, 1500], ['g1f3', 3500, 99999]]) M.play(m, u, t, null, { grace })
+  assert.deepEqual(m.moves.map(x => x.grace), [0, 1500, 8000]); assert.equal(m.clocks.w, 59000)
+  assert.equal(M.sceneLeft(m, 4500), 7000); assert.equal(M.remaining(m, 'b', 12500), 59000)
+  const s = JSON.parse(JSON.stringify(M.snapshot(m, 4500))), fn = ({ rec }) => ({ e2e4: 0, e7e5: 1500, g1f3: 8000 })[rec.uci]
+  const r = M.restore(s, 0, {}, { grace: fn }); M.resume(r, 100)
+  assert.equal(M.sceneLeft(r, 100), 7000); assert.equal(M.remaining(r, 'b', 7200), 59900)
+  assert.equal(M.restore({ ...s, graces: [0, 1499, 8000] }, 0, {}, { grace: fn }), null)
+  for (const graces of [[0, 1500], [0, 1500, 8001], [0, 1500, 1.5], [0, -1, 8000], [0, '1', 8000]]) assert.equal(M.restore({ ...s, graces }, 0), null)
+  assert.ok(M.truncate(m, 2, 5000)); assert.equal(M.sceneLeft(m, 5000), 0); assert.equal(m.moves.length, 2)
+  const plain = M.createMatch(tc); M.play(plain, 'e2e4', 0, null, { grace: 5000 }); assert.equal(plain.moves[0].grace, 0)
+  const p = M.snapshot(plain, 0); assert.ok(!('graces' in p)); assert.equal(M.restore({ ...p, graces: [5] }, 0), null)
+})
 test('вид доски и таблица ходов в классике', () => {
   const m = run('f2f3 e7e5 g2g4 d8h4')
   assert.deepEqual(M.rows(m), [[{ ply: 1, text: 'f3' }, { ply: 2, text: 'e5' }], [{ ply: 3, text: 'g4' }, { ply: 4, text: 'Qh4#' }]])

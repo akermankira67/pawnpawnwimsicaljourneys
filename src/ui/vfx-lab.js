@@ -4,8 +4,10 @@ import { parseSq as q } from '../core/chess.js'
 import { SETS } from '../core/sets.js'
 import { h } from './dom.js'
 import { Board } from './board.js'
-import { vfx } from './vfx.js'
-import { plan } from './vfx-plan.js'
+import { vfx, sfx } from './vfx.js'
+import { plan, sceneTime, timeline } from './vfx-plan.js'
+import { readMs } from './vfx-scenes.js'
+import { wordsOf, OWNER } from './scenes/index.js'
 import { effectsFor } from './power-flow.js'
 import { setBadge } from './power-view.js'
 import { sha256 } from '../core/sha256.js'
@@ -14,7 +16,8 @@ const MID = 'r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
 const K = list => list.map(x => (typeof x === 'string' && /^[a-h][1-8]$/.test(x) ? q(x) : x))
 const p = (i, ...k) => ({ p: i, k: K(k) }), W = (t, home) => ({ c: 'w', t, home })
 // Случай: имя, наборы, позиция, что сыграно до, показываемое действие, глазами кого.
-const c = (key, title, w, b, acts, last, { fen = MID, lost = [], viewer = 'w', secret = false } = {}) => ({ key, title, w, b, acts, last, fen, lost, viewer, secret })
+// showB: доска B уже на экране, когда сцена начинается (так бывает в игре, если экран открыл её раньше сцены).
+const c = (key, title, w, b, acts, last, { fen = MID, lost = [], viewer = 'w', secret = false, showB = false } = {}) => ({ key, title, w, b, acts, last, fen, lost, viewer, secret, showB })
 const SALT = 'соль', reveal = set => ({ reveal: { set, s: SALT } })
 const EP = 'r2q1rk1/pp2bppp/2n1bn2/8/2p5/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
 const PAIR = '2r2rk1/pp2bppp/2n1bn2/3p4/3PP3/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
@@ -24,6 +27,7 @@ const side = ['f3e5', 'a7a6', 'h2h3', 'a6a5', p(2, 'e2d3')]
 export const CASES = [
   c('pause0', 'Подготовка', 'pause', 'gravity', [], p(0, 'c3', 'c4', 'f3e5')),
   c('pause1', 'Двойной темп', 'pause', 'gravity', [], p(1, 'd1b3', 'c3d5')),
+  c('pause1-foe', 'Двойной темп со взятием, вид соперника', 'pause', 'gravity', [], p(1, 'd1b3', 'c3d5'), { viewer: 'b' }),
   c('pause2', 'Длинная пауза, три шага', 'pause', 'gravity', [], p(2, 'c3', 'b5', 'c7', 'a8')),
   c('pause2-one', 'Длинная пауза, один шаг', 'pause', 'gravity', [], p(2, 'e3', 'g5')),
   c('repair0', 'Возврат', 'repair', 'gravity', ['b2b3', 'a7a6'], p(0, 'b3', 'f3e5')),
@@ -35,11 +39,13 @@ export const CASES = [
   c('reveal', 'Набор раскрыт первым умением', 'gates', 'gravity', [], { ...p(1, 'b5', 'f4', 'f3e5'), ...reveal('gates') }, { viewer: 'b', secret: true }),
   c('reveal-only', 'Набор раскрыт без хода', 'parallel', 'gravity', [], reveal('parallel'), { viewer: 'b', secret: true }),
   c('charge1', 'Подрыв', 'charge', 'gravity', [], p(1, 'e4', 'd5'), { fen: PAIR }),
+  c('charge1-foe', 'Подрыв, вид соперника', 'charge', 'gravity', [], p(1, 'e4', 'd5'), { fen: PAIR, viewer: 'b' }),
   c('charge2', 'Откат', 'charge', 'gravity', ['f3e5', 'c6e5'], p(2, 'e2b5')),
   c('shift0', 'Пропуск', 'shift', 'gravity', [], p(0, 'e3', 'c5')),
   c('shift0-line', 'Пропуск по вертикали', 'shift', 'gravity', [], p(0, 'a1', 'a3')),
   c('shift1', 'Стяжка', 'shift', 'gravity', [], p(1, 'c3', 'd3', 'f3e5')),
   c('shift2', 'Разрыв', 'shift', 'gravity', [], p(2, 'd1', 'd5')),
+  c('shift2-foe', 'Разрыв, вид соперника', 'shift', 'gravity', [], p(2, 'd1', 'd5'), { viewer: 'b' }),
   c('shift2-edge', 'Разрыв по крайней вертикали', 'shift', 'gravity', [], p(2, 'a1', 'a6'), { fen: '6k1/5ppp/p7/P7/8/8/5PPP/R5K1 w - - 0 1' }),
   c('shift2-corner', 'Разрыв из угла по диагонали', 'shift', 'gravity', [], p(2, 'h1', 'd5'), { fen: '6k1/5ppp/8/3p4/4P3/8/5P1P/6KB w - - 0 1' }),
   c('charge1-side', 'Подрыв рядом по горизонтали', 'charge', 'gravity', [], p(1, 'e5', 'd5'), { fen: 'r2q1rk1/pp2bppp/2n1bn2/3pP3/3P4/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1' }),
@@ -49,6 +55,7 @@ export const CASES = [
   c('foresight2', 'Развилка: построение и раскрытие', 'foresight', 'gravity', [], p(2, 'f3e5', 'd1b3')),
   c('forkAnswer', 'Развилка: общий ответ', 'foresight', 'gravity', [p(2, 'f3e5', 'd1b3')], { r: 'd8d7' }, { viewer: 'b' }),
   c('forkPick', 'Развилка: выбор будущего', 'foresight', 'gravity', [p(2, 'f3e5', 'd1b3'), { r: 'd8d7' }], { c: 1 }),
+  c('forkPick-take', 'Развилка: сбылась ветка со взятием', 'foresight', 'gravity', [p(2, 'c3d5', 'd1b3'), { r: 'a7a6' }], { c: 0 }),
   c('gates0', 'Туннель', 'gates', 'gravity', [], p(0, 'c3', 'f4')),
   c('gates1', 'Ворота', 'gates', 'gravity', [], p(1, 'b5', 'f4', 'f3e5')),
   c('gatePass', 'Проход через ворота', 'gates', 'gravity', [p(1, 'b5', 'g4', 'h2h3'), 'a7a6'], 'c3b5@'),
@@ -60,9 +67,12 @@ export const CASES = [
   c('parallel0', 'Отголосок', 'parallel', 'gravity', ['f3e5', 'a7a6'], p(0, 'e5', 'f3')),
   c('parallel1', 'Двойник', 'parallel', 'gravity', [], p(1, 'd4', 'n'), { lost: [W('n', 'b1')], fen: NOKNIGHT }),
   c('doubleMove', 'Ход двойника', 'parallel', 'gravity', [p(1, 'd4', 'n'), 'a7a6'], 'd4b5', { lost: [W('n', 'b1')], fen: NOKNIGHT }),
+  c('doubleMove-take', 'Ход двойника со взятием', 'parallel', 'gravity', [p(1, 'd4', 'n'), 'a7a6'], 'd4e6', { lost: [W('n', 'b1')], fen: NOKNIGHT }),
   c('parallel2', 'Боковая линия', 'parallel', 'gravity', side.slice(0, 4), side[4]),
+  c('parallel2-shown', 'Боковая линия, доска B уже видна', 'parallel', 'gravity', side.slice(0, 4), side[4], { showB: true }),
   c('gift', 'Перенос с доски B', 'parallel', 'gravity', ['f3e5', 'c6e5', p(2, 'f3h4'), { m: 'a7a6', b: 'a7a6' }, { m: 'h2h3', b: 'h2h3' }, { m: 'b7b6', b: 'b7b6' }], { t: 'h4' }),
   c('sideClose', 'Перенос не выбран', 'parallel', 'gravity', ['f3e5', 'c6e5', p(2, 'f3h4'), { m: 'a7a6', b: 'a7a6' }, { m: 'h2h3', b: 'h2h3' }, { m: 'b7b6', b: 'b7b6' }], 'b2b3'),
+  c('sideClose-none', 'Переносить некого', 'parallel', 'gravity', ['h2h3', 'a7a6', p(2, 'a2a3'), { m: 'a6a5', b: 'a7a6' }, { m: 'b2b3', b: 'b2b3' }, { m: 'a5a4', b: 'a6a5' }], 'g1h1'),
   c('sideClose-check', 'Шах на доске B закрывает её', 'parallel', 'gravity', ['h2h3', 'a7a6', p(2, 'a2a3'), { m: 'a6a5', b: 'e7d6' }, { m: 'b2b3', b: 'b2b3' }], { m: 'a5a4', b: 'd6h2' }, { viewer: 'b' }),
   c('boom', 'Мина сработала', 'charge', 'gravity', [p(0, 'd4', 'h2h3')], 'c6d4', { viewer: 'b' }),
   c('boom-ep', 'Взрыв при взятии на проходе', 'charge', 'gravity', [p(0, 'b2', 'h2h3'), 'a7a6', 'b2b4'], 'c4b3', { fen: EP }),
@@ -128,6 +138,12 @@ function start() {
     calls = 0
     for (const x of [board, boardB]) { x.set(Array(64).fill(null), { animate: false }); x.flip(flipped) }
     draw(data.before)
+    if (CASES[now].showB) {
+      pair.classList.add('two')
+      pair.replaceChildren(board.el, boardB.el)
+      boardB.set(charsOf(data.after, 'B'), { animate: false })
+      boardB.setTag('B')
+    }
     note.textContent = `${CASES[now].title} · глазами ${data.viewer === 'w' ? 'белых' : 'чёрных'}`
     code.textContent = JSON.stringify(plan(data), null, 1)
     list.value = now
@@ -144,7 +160,8 @@ function start() {
     line, clock,
     h('div', { class: 'bar' },
       btn('Другая сторона', () => { flipped = !flipped; show(now) }),
-      h('label', {}, h('input', { type: 'checkbox', onchange: e => vfx.setMode(e.target.checked ? 'calm' : 'full') }), 'Спокойно'),
+      h('select', { onchange: e => vfx.setMode(e.target.value) }, [['loud', 'Яркие'], ['full', 'Обычные'], ['calm', 'Спокойные']].map(([v, l]) => h('option', { value: v }, l))),
+      h('label', {}, h('input', { type: 'checkbox', checked: true, onchange: e => sfx.setMuted(!e.target.checked) }), 'Звук'),
       h('select', { onchange: e => { speed = +e.target.value } }, [1, .5, .25, .1].map(x => h('option', { value: String(x) }, `×${x}`))),
       h('select', { onchange: e => { document.documentElement.dataset.board = e.target.value } }, ['mist', 'clay', 'plum', 'slate'].map(x => h('option', { value: x }, x)))),
     code)))
@@ -153,6 +170,7 @@ function start() {
   tick()
   show(Math.max(0, CASES.findIndex(x => x.key === location.hash.slice(1))))
   // Ручки для автопроверки.
-  window.lab = { CASES, SETS, show, go, board, boardB, vfx, draw, get data() { return data }, get calls() { return calls }, flip: v => { flipped = v }, viewer: v => { data.viewer = v } }
+  // owners(i) — модули scenes/*, чьи сцены есть в случае i: по ним работает --set.
+  window.lab = { owners: i => [...new Set(plan(build(CASES[i])).map(x => OWNER[x.id]))], plan, sceneTime, timeline, sfx, wordsOf, readMs, CASES, SETS, show, go, board, boardB, vfx, draw, get data() { return data }, get calls() { return calls }, flip: v => { flipped = v }, viewer: v => { data.viewer = v } }
 }
 if (typeof document !== 'undefined') start()

@@ -7,24 +7,27 @@ import { SETS } from './sets.js'
 
 export const RESULT_KINDS = ['checkmate', 'stalemate', 'repetition', 'fifty', 'material', 'agreement', 'resign', 'time', 'abandon', 'aborted']
 const other = C.other
+export const MAX_GRACE = 8000
+export const cleanScenes = x => (x === 'pause' ? 'pause' : 'skip')
 
-export function createMatch(tc = null, power = null) {
+// scenes: 'pause' — часы следующего игрока стоят, пока идёт сцена хода (grace мс).
+export function createMatch(tc = null, power = null, { scenes = 'skip' } = {}) {
   // open — кто раскрыл набор: { set, s, at? }, at — номер позиции, если набор открыт отдельно от умения.
   const own = power && {
     sets: { w: power.sets.w ?? null, b: power.sets.b ?? null }, unlock: power.unlock === true,
     hash: power.hash ? { w: power.hash.w, b: power.hash.b } : null, open: { w: null, b: null }
   }
   return {
-    tc, power: own, states: [own ? P.newGame(own) : C.initialState()], moves: [],
+    tc, scenes: cleanScenes(scenes), power: own, states: [own ? P.newGame(own) : C.initialState()], moves: [],
     clocks: tc ? { w: tc.base * 1000, b: tc.base * 1000 } : null,
-    turnStart: null, result: null
+    turnStart: null, held: 0, result: null // held — недоигранная часть сцены, пока часы на паузе
   }
 }
 
 export const current = m => m.states.at(-1)
 export const turnOf = m => (m.power ? P.toAct(current(m)) : current(m).turn)
 
-// --- действия режима с наборами ---
+// --- действия режима с умениями ---
 const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?@?$/
 const HASH = /^[0-9a-f]{64}$/
 const SALT = /^[\w-]{1,64}$/
@@ -86,7 +89,7 @@ const ticking = m => !!m.tc && !m.result && !needOf(m).length && m.moves.length 
 
 export function remaining(m, color, now) {
   if (!m.clocks) return null
-  const spent = ticking(m) && turnOf(m) === color ? now - m.turnStart : 0
+  const spent = ticking(m) && turnOf(m) === color ? Math.max(0, now - m.turnStart) : 0
   return Math.max(0, m.clocks[color] - spent)
 }
 
@@ -95,10 +98,36 @@ export function pause(m, now) {
     const c = turnOf(m)
     m.clocks[c] = remaining(m, c, now)
   }
+  m.held = sceneLeft(m, now)
   m.turnStart = null
 }
+// Сколько мс ещё идёт сцена последнего хода: до её конца часы стоят и ходить нельзя.
+export const sceneLeft = (m, now) => (m.turnStart === null ? m.held : Math.max(0, m.turnStart - now))
+function startTurn(m, now, grace = 0) { m.turnStart = now + grace; m.held = 0 }
 export const bonus = m => (m.tc && m.moves.length >= 2 ? m.tc.inc * 1000 : 0)
-export const resume = (m, now) => { if (m.turnStart === null) m.turnStart = now }
+export const resume = (m, now) => { if (m.turnStart === null) startTurn(m, now, m.held) }
+
+// То, что о ходе знают обе программы: без клетки мины, нераскрытых наборов и мата, который видит только проигравший.
+function publicScene(before, after, rec) {
+  if (!after.pos) return { before, after, rec }
+  const pos = p => ({ ...p, fx: p.fx.map(f => { if (f.kind !== 'mine') return f; const { s, ...rest } = f; return { ...rest, pid: null } }) })
+  const hide = S => {
+    const secret = c => S.hash[c] && !S.shown[c], out = { ...S, pos: pos(S.pos), line: S.line.map(x => ({ ...x, pos: pos(x.pos) })) }
+    out.sets = { w: secret('w') ? null : S.sets.w, b: secret('b') ? null : S.sets.b }
+    if (['checkmate', 'stalemate'].includes(S.result?.kind) && secret(S.pos.turn)) out.result = null
+    return out
+  }
+  const act = { ...publicAct(rec.act) }, end = hide(after)
+  if (act.x === 0) delete act.x
+  const cells = after.result && !end.result ? rec.cells.map(x => ({ ...x, text: x.text.replace('#', '+') })) : rec.cells
+  return { before: hide(before), after: end, rec: { ...rec, act, cells } }
+}
+// grace — число или функция ({ before, after, rec }) → мс. При scenes: 'skip' всегда 0.
+function graceOf(m, grace, before, after, rec) {
+  if (m.scenes !== 'pause') return 0
+  const ms = Math.round(typeof grace === 'function' ? grace(publicScene(before, after, rec)) : grace)
+  return Number.isFinite(ms) ? Math.min(MAX_GRACE, Math.max(0, ms)) : 0
+}
 
 export function finish(m, winner, kind, now) {
   if (m.result) return false
@@ -108,17 +137,21 @@ export function finish(m, winner, kind, now) {
 }
 
 // reported — остаток времени, который назвал сам соперник. Больше прежнего с добавкой он быть не может.
-// В режиме с наборами может вернуть { need: true }: нужен ответ владельца мины, партия не изменена.
-export function play(m, uci, now, reported = null) {
+// В режиме с умениями может вернуть { need: true }: нужен ответ владельца мины, партия не изменена.
+// expect — grace, который назвал соперник: при расхождении вернёт { clash: true }, партия не изменена.
+export function play(m, uci, now, reported = null, { grace = 0, expect } = {}) {
   if (m.result) return null
-  if (m.power) return playPower(m, uci, now, reported)
+  if (m.power) return playPower(m, uci, now, reported, grace, expect)
   const state = current(m), move = C.findMove(state, uci)
   if (!move) return null
   const color = state.turn, san = C.toSan(state, move)
+  const next = C.applyMove(state, move), rec = { uci, san, from: move.from, to: move.to, piece: move.piece, captured: move.captured }
+  const ms = graceOf(m, grace, state, next, rec)
+  if (expect !== undefined && expect !== ms) return { clash: true }
   spend(m, color, now, reported, bonus(m))
-  m.states.push(C.applyMove(state, move))
-  m.moves.push({ uci, san, from: move.from, to: move.to, piece: move.piece, captured: move.captured, clock: m.clocks?.[color] ?? null })
-  m.turnStart = now
+  m.states.push(next)
+  m.moves.push({ ...rec, clock: m.clocks?.[color] ?? null, grace: ms })
+  startTurn(m, now, ms)
   const auto = autoResult(m)
   if (auto) finish(m, auto.winner, auto.kind, now)
   return m.moves.at(-1)
@@ -151,7 +184,7 @@ export function reveal(m, c, { set, s, at = m.moves.length }, now, mated = false
   const blocked = needOf(m).length > 0
   m.states = states
   openSet(m, c, { set, s, at })
-  if (blocked && m.turnStart !== null) m.turnStart = now
+  if (blocked && m.turnStart !== null) m.turnStart = Math.max(m.turnStart, now)
   const { result } = current(m)
   if (result) {
     pause(m, now)
@@ -165,19 +198,21 @@ function settleTime(m) {
   if (m.power && m.result?.kind === 'time') { const c = other(turnOf(m)); m.result = { winner: canWin(m, c) ? c : null, kind: 'time' } }
 }
 
-function playPower(m, input, now, reported) {
+function playPower(m, input, now, reported, grace, expect) {
   const act = cleanAct(input), state = current(m)
   const done = act && P.apply(state, act)
   if (!done || done.need) return done ? { need: true } : null
   const { S, rec } = done, color = turnOf(m)
-  // Показ развилки ещё не тратит ход, поэтому и добавки за него нет.
-  spend(m, color, now, reported, S.fork && !S.fork.reply ? 0 : bonus(m))
   // Ответ «мины не было» сохраняем всегда: сопернику он нужен, чтобы переиграть партию.
   const full = act.x === 0 && rec.act.x === undefined ? { ...rec.act, x: 0 } : rec.act
+  const ms = graceOf(m, grace, state, S, rec)
+  if (expect !== undefined && expect !== ms) return { clash: true }
+  // Показ развилки ещё не тратит ход, поэтому и добавки за него нет.
+  spend(m, color, now, reported, S.fork && !S.fork.reply ? 0 : bonus(m))
   if (full.reveal && m.power.hash) openSet(m, rec.c, full.reveal)
   m.states.push(S)
-  m.moves.push({ ...rec, act: full, san: rec.cells?.map(x => x.text).join(' ') || P.textOf(state, publicAct(full)), clock: m.clocks?.[color] ?? null })
-  m.turnStart = now
+  m.moves.push({ ...rec, act: full, san: rec.cells?.map(x => x.text).join(' ') || P.textOf(state, publicAct(full)), clock: m.clocks?.[color] ?? null, grace: ms })
+  startTurn(m, now, ms)
   if (S.result) finish(m, S.result.winner, S.result.kind, now)
   return m.moves.at(-1)
 }
@@ -225,7 +260,7 @@ export function rows(m) {
 }
 
 // До какой длины вернётся список, если сторона color попросит вернуть ход. null — вернуть нельзя.
-// В режиме с наборами снимаются только обычные ходы: умения, ворота, взрывы и развилку не отменить.
+// В режиме с умениями снимаются только обычные ходы: умения, ворота, взрывы и развилку не отменить.
 export function undoTo(m, color) {
   if (!m || m.result) return null
   const to = m.moves.length - (turnOf(m) === color ? 2 : 1)
@@ -246,7 +281,7 @@ export function truncate(m, length, now) {
     const open = m.power?.open[c]
     if (open?.at > length) { m.power.open[c] = null; reveal(m, c, { set: open.set, s: open.s }, now) }
   }
-  m.turnStart = now
+  startTurn(m, now) // сцена снятого хода уже не нужна
   return true
 }
 
@@ -260,11 +295,18 @@ function packPower({ sets, unlock, hash, open }) {
 export const snapshot = (m, now, { open = false } = {}) => ({
   tc: m.tc, ...(m.power && { power: packPower(m.power) }),
   moves: m.moves.map(x => (!m.power ? x.uci : open ? x.act : publicAct(x.act))), moveClocks: m.moves.map(x => x.clock),
-  clocks: m.clocks && { w: remaining(m, 'w', now), b: remaining(m, 'b', now) }, result: m.result
+  clocks: m.clocks && { w: remaining(m, 'w', now), b: remaining(m, 'b', now) }, result: m.result,
+  ...(m.scenes === 'pause' && { scenes: 'pause', graces: m.moves.map(x => x.grace), held: sceneLeft(m, now) })
 })
 
 export const validTc = tc => tc === null || (Number.isFinite(tc?.base) && tc.base > 0 && tc.base <= 86400 && Number.isFinite(tc.inc) && tc.inc >= 0 && tc.inc <= 600)
 
+const isGrace = x => Number.isInteger(x) && x >= 0 && x <= MAX_GRACE
+function validScenes({ scenes, graces, held, moves }) {
+  if (scenes === undefined || scenes === 'skip') return (graces === undefined || (Array.isArray(graces) && graces.length <= moves.length && graces.every(x => x === 0))) && !held
+  if (scenes !== 'pause' || !Array.isArray(graces) || graces.length !== moves.length || !graces.every(isGrace)) return false
+  return Number.isFinite(held) && held >= 0 && held <= (graces.at(-1) ?? 0)
+}
 function validHashed(p) {
   if (!plain(p) || !plain(p.hash) || !plain(p.open) || p.sets !== undefined || p.unlock !== undefined) return false
   const { w, b } = p.hash
@@ -281,11 +323,13 @@ function validPower(p, allowUnlock) {
 // Восстанавливает партию, переигрывая каждый ход по правилам. null, если снимок неверный.
 // secrets = { хеш: {sq, s, c?} } возвращает свои мины; sealed — снимок от соперника: мины скрыты, вместо наборов хеши.
 // known = { w?, b? } — наборы, которые эта программа знает сама.
-export function restore(snap, now, secrets = {}, { allowUnlock = false, sealed = false, known = {} } = {}) {
+// grace — функция длительности сцен: каждое значение снимка сверяется с ней. renew — свой диск: значения считаются заново.
+// Без grace проверяются только границы.
+export function restore(snap, now, secrets = {}, { allowUnlock = false, sealed = false, known = {}, grace = null, renew = false } = {}) {
   const hashed = plain(snap?.power) && snap.power.hash !== undefined
-  if (!plain(snap) || !(hashed ? validHashed(snap.power) : validPower(snap.power, allowUnlock)) || (sealed && snap.power && !hashed) || !validTc(snap.tc) || !Array.isArray(snap.moves) || snap.moves.length > 2000) return null
+  if (!plain(snap) || !(hashed ? validHashed(snap.power) : validPower(snap.power, allowUnlock)) || (sealed && snap.power && !hashed) || !validTc(snap.tc) || !Array.isArray(snap.moves) || snap.moves.length > 2000 || !validScenes(snap)) return null
   const tc = snap.tc && { base: snap.tc.base, inc: snap.tc.inc }
-  const m = createMatch(tc, hashed ? { sets: known, hash: snap.power.hash } : snap.power ?? null)
+  const m = createMatch(tc, hashed ? { sets: known, hash: snap.power.hash } : snap.power ?? null, { scenes: snap.scenes })
   const unveil = i => !hashed || ['w', 'b'].every(c => snap.power.open[c]?.at !== i || reveal(m, c, { ...snap.power.open[c] }, now))
   for (const [i, uci] of snap.moves.entries()) {
     if (!unveil(i)) return null
@@ -296,8 +340,9 @@ export function restore(snap, now, secrets = {}, { allowUnlock = false, sealed =
       const key = act.h && act.k[0] === null && Object.hasOwn(secrets, act.h) ? secrets[act.h] : null
       if (key && (!key.c || key.c === turnOf(m))) act = { ...act, k: [key.sq, ...act.k.slice(1)], s: key.s }
     }
-    const done = play(m, act, now)
-    if (!done || done.need) return null
+    const ms = snap.graces?.[i] ?? 0
+    const done = play(m, act, now, null, grace ? { grace, ...(!renew && { expect: ms }) } : { grace: ms })
+    if (!done || done.need || done.clash) return null
     const c = snap.moveClocks?.[i]
     m.moves[i].clock = Number.isFinite(c) ? c : null
   }
@@ -308,6 +353,7 @@ export function restore(snap, now, secrets = {}, { allowUnlock = false, sealed =
     m.clocks = { w: c.w, b: c.b }
   }
   m.turnStart = null
+  m.held = Math.min(snap.held ?? 0, m.moves.at(-1)?.grace ?? 0)
   if (snap.result && !m.result) {
     const { winner, kind } = snap.result
     if (!RESULT_KINDS.includes(kind) || ![null, 'w', 'b'].includes(winner)) return null

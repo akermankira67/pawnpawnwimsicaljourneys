@@ -10,10 +10,14 @@ import { SETS } from '../core/sets.js'
 import { openingName } from '../core/openings.js'
 import { Session, ABANDON_MS, randomSet } from '../net/session.js'
 import { Channel, Lobby, newCode, newIdentity, normalizeCode, validCode, prettyCode, relaysOnline } from '../net/p2p.js'
-import { Flow, veil, mask, effectsFor, pastFor, differ, dest } from './power-flow.js'
+import { Flow, veil, mask, eventsOf, recentEvents, effectsFor, pastFor, differ, dest } from './power-flow.js'
 import { setPicker, setBadge, powerBar, draftBar, effectsList, ribbon, curtain, setsDialog, plural, KIND, PRICES } from './power-view.js'
 import { powerIcon } from './power-icons.js'
-import { plan } from './vfx-plan.js'
+import { plan, sceneTime } from './vfx-plan.js'
+import { createBot } from '../core/bot.js'
+import { openDiagnostics } from './diag-view.js'
+import { setTurn } from '../net/config.js'
+import { App } from '@capacitor/app'
 import * as vfx from './vfx.js'
 
 // ---------- настройки и сохранённая партия ----------
@@ -21,10 +25,14 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('rokada.' + k)) ?? d } catch { return d } },
   set(k, v) { try { v === null ? localStorage.removeItem('rokada.' + k) : localStorage.setItem('rokada.' + k, JSON.stringify(v)) } catch { /* диск недоступен */ } }
 }
-const prefs = { name: '', theme: 'mist', sound: true, calm: false, dots: true, coords: true, tc: '5+3', mode: 'classic', picks: 'choose', ...store.get('prefs', {}) }
+const prefs = { name: '', theme: 'mist', sound: true, calm: false, dots: true, coords: true, tc: '5+3', mode: 'classic', picks: 'choose', scenes: 'skip', level: 'normal', volume: 0.8, turn: null, ...store.get('prefs', {}) }
+prefs.fx ??= prefs.calm ? 'calm' : 'loud' // раньше был только выключатель «Спокойные эффекты»
 const THEMES = { mist: 'Туман', clay: 'Глина', plum: 'Слива', slate: 'Графит' }
 const TIMES = { '1+0': 'Пуля', '3+2': 'Блиц', '5+3': 'Блиц', '10+0': 'Рапид', '15+10': 'Рапид', 'none': 'Без часов' }
-const MODES = { classic: 'Классика', power: 'С наборами' }
+const MODES = { classic: 'Классика', power: 'С умениями' }
+const FX = { loud: 'Яркие', full: 'Обычные', calm: 'Спокойные' }
+const SCENES = { skip: 'Можно пропустить', pause: 'Ставят игру на паузу' }
+const LEVELS = { easy: 'Лёгкий', normal: 'Средний', hard: 'Сильный' }
 const PICKS = { choose: 'На выбор', random: 'Случайно' }
 // Проверочный запуск с открытыми умениями, только для игры за одним экраном.
 const UNLOCK = new URLSearchParams(location.search).get('unlock') === '1'
@@ -33,7 +41,10 @@ const tcLabel = tc => (tc ? `${tc.base / 60}+${tc.inc}` : 'Без часов')
 const still = matchMedia('(prefers-reduced-motion: reduce)')
 still.addEventListener('change', () => applyPrefs())
 function applyPrefs() {
-  vfx.setMode(prefs.calm || still.matches ? 'calm' : 'full')
+  prefs.calm = prefs.fx === 'calm'
+  vfx.setMode(still.matches ? 'calm' : prefs.fx)
+  sound.volume = prefs.volume
+  vfx.sfx.setVolume(prefs.sound ? prefs.volume : 0)
   document.documentElement.dataset.board = prefs.theme
   document.documentElement.classList.toggle('no-dots', !prefs.dots)
   document.documentElement.classList.toggle('no-coords', !prefs.coords)
@@ -56,7 +67,7 @@ const classicCtl = {
     const m = game.match(), c = C.colorOf(M.current(m).board[s])
     if (!c || m.result) return false
     if (game.kind === 'local') return c === M.turnOf(m)
-    return game.session.connected && c === game.session.color
+    return c === game.color && (!game.session || game.session.connected)
   },
   targets(s) {
     const st = M.current(game.match())
@@ -84,6 +95,27 @@ const boardB = new Board(powerCtl('B')) // вторая доска: прошло
 const strips = { top: h('div', { class: 'strip' }), bottom: h('div', { class: 'strip' }) }
 const panel = h('aside', { class: 'panel' })
 const boards = h('div', { class: 'boards' }, board.el)
+// Телефон: из двух досок крупная одна, вторая — миниатюра только для просмотра. Местами их меняет кнопка. Условие то же, что в style.css.
+const phone = matchMedia('(max-width: 820px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape)')
+document.querySelector('meta[name=viewport]').content += ', viewport-fit=cover' // иначе отступы под вырез равны нулю
+const swapName = h('span'), swapHint = h('p', { class: 'swap-hint', role: 'status' })
+const swapBtn = h('button', { type: 'button', class: 'btn swap-btn', onclick: () => { setBig(board.el.classList.contains('big') ? boardB : board); drawSwap() } }, h('span', { 'aria-hidden': 'true' }, '⇄'), swapName)
+const swap = h('div', { class: 'swap' }, swapHint, swapBtn)
+function setBig(b) { for (const x of [board, boardB]) x.el.classList.toggle('big', x === b) }
+// Подпись ведёт к доске, которая сейчас маленькая. Если выбирать надо на ней, кнопка пульсирует, а подсказка говорит, где выбор.
+let need = null // { on: 'A' | 'B' | 'AB', text }
+function drawSwap() {
+  const to = board.el.classList.contains('big') ? 'B' : 'A', call = !!need?.on.includes(to), text = need?.text ?? ''
+  swapName.textContent = 'Доска ' + to
+  swapBtn.setAttribute('aria-label', `Доска ${to}: показать крупно`)
+  swapBtn.classList.toggle('call', call)
+  if (swapHint.textContent !== text) swapHint.textContent = text
+}
+boards.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.board')
+  if (!phone.matches || !app.classList.contains('split') || !el || el.classList.contains('big')) return
+  e.stopPropagation()
+}, true)
 const stage = h('main', { class: 'stage' }, strips.top, boards, strips.bottom, board.say, boardB.say)
 const app = document.getElementById('app')
 app.append(stage, panel)
@@ -135,7 +167,7 @@ function idleBoard() {
 }
 
 function home() {
-  const saved = store.get('session', null), local = store.get('local', null)
+  const saved = store.get('session', null), local = store.get('local', null), versus = store.get('bot', null)
   const stop = idleBoard()
   const nameInput = h('input', { id: 'name', maxlength: '20', placeholder: 'Игрок', value: prefs.name, autocomplete: 'off', oninput: e => { prefs.name = e.target.value; store.set('prefs', prefs) } })
   const item = (ic, title, note, go, cls = '') => h('button', { type: 'button', class: 'item ' + cls, onclick: go }, icon(ic), h('span', {}, h('b', {}, title), h('small', {}, note)))
@@ -148,11 +180,15 @@ function home() {
       local && h('div', { class: 'note' },
         h('p', {}, 'Незаконченная партия: ', h('b', {}, 'вдвоём за экраном')),
         h('div', { class: 'row' }, button('Продолжить', () => resumeLocal(local), { cls: 'main' }), confirmButton('Удалить', 'Точно удалить?', () => { store.set('local', null); home() }))),
+      versus && h('div', { class: 'note' },
+        h('p', {}, 'Незаконченная партия: ', h('b', {}, 'с ботом')),
+        h('div', { class: 'row' }, button('Играть дальше', () => resumeBot(versus), { cls: 'main' }), confirmButton('Удалить', 'Точно удалить?', () => { store.set('bot', null); home() }))),
       h('label', { class: 'field', for: 'name' }, h('span', {}, 'Ваше имя'), nameInput),
       h('nav', { class: 'menu' },
         item('plus', 'Создать партию', 'Получить код и отправить другу', () => setup('create'), 'lead'),
         item('code', 'Войти по коду', 'Если код прислали вам', join),
         item('dice', 'Случайный соперник', 'Кто сейчас тоже ищет игру', () => setup('random')),
+        item('half', 'Играть с ботом', 'Без интернета, три уровня', () => setup('bot')),
         item('two', 'Вдвоём за одним экраном', 'По очереди, без интернета', () => setup('local')))))
   cleanup = stop
 }
@@ -162,7 +198,7 @@ function choice(label, options, value, onpick, cls = '') {
   return h('fieldset', { class: 'choice ' + cls }, h('legend', {}, label), h('div', { class: 'opts' }, Object.entries(options).map(([k, v]) =>
     h('label', {}, h('input', { type: 'radio', name: group, value: k, checked: k === value, onchange: () => onpick(k) }), h('span', {}, v)))))
 }
-const TITLES = { create: ['Новая партия', 'Создать и получить код'], random: ['Случайный соперник', 'Искать соперника'], local: ['Вдвоём за экраном', 'Начать'] }
+const TITLES = { create: ['Новая партия', 'Создать и получить код'], random: ['Случайный соперник', 'Искать соперника'], local: ['Вдвоём за экраном', 'Начать'], bot: ['Партия с ботом', 'Начать партию'] }
 function setup(kind) {
   let color = 'random', turn = false
   const stop = idleBoard()
@@ -170,9 +206,10 @@ function setup(kind) {
   const rotate = kind === 'local' && toggle('Поворачивать доску после хода', turn, v => { turn = v })
   const about = h('p', { class: 'hint' })
   const sets = choice('Наборы', PICKS, prefs.picks === 'random' ? 'random' : 'choose', k => { prefs.picks = k; store.set('prefs', prefs); showMode() }, 'half')
+  const scenes = choice('Эффекты в партии', SCENES, prefs.scenes === 'pause' ? 'pause' : 'skip', k => { prefs.scenes = k; store.set('prefs', prefs); showMode() }, 'half')
   const showMode = () => {
-    about.hidden = sets.hidden = prefs.mode !== 'power'
-    about.textContent = (prefs.picks === 'random' ? 'Каждому выпадет один из восьми наборов по три умения.' : 'Каждый выбирает один из восьми наборов по три умения.') + ' Умения открываются с четвёртого хода.' + (kind === 'random' ? ' Если соперник выбрал другое, решает тот, чей стол откроется.' : '')
+    scenes.hidden = about.hidden = sets.hidden = prefs.mode !== 'power'
+    about.textContent = (prefs.picks === 'random' ? 'Каждому выпадет один из восьми наборов по три умения.' : 'Каждый выбирает один из восьми наборов по три умения.') + ' Умения открываются с четвёртого хода.' + (kind === 'random' ? ' Если соперник выбрал другое, решает тот, чей стол откроется.' : '') + (prefs.scenes === 'pause' ? ' Пока идёт эффект, часы стоят и ходить нельзя.' : '')
     if (rotate) rotate.hidden = prefs.mode === 'power'
   }
   showMode()
@@ -180,17 +217,19 @@ function setup(kind) {
     head(TITLES[kind][0], home),
     h('div', { class: 'body' },
       choice('Правила', MODES, prefs.mode, k => { prefs.mode = k; store.set('prefs', prefs); showMode() }, 'half'),
-      sets, about,
+      kind === 'bot' && choice('Уровень', LEVELS, LEVELS[prefs.level] ? prefs.level : 'normal', k => { prefs.level = k; store.set('prefs', prefs) }),
+      sets, scenes, about,
       choice('Минуты на партию + секунды за ход', times, prefs.tc, k => { prefs.tc = k; store.set('prefs', prefs) }),
-      kind === 'create' && choice('Ваш цвет', { w: 'Белые', random: 'Случайно', b: 'Чёрные' }, color, k => { color = k }),
+      (kind === 'create' || kind === 'bot') && choice('Ваш цвет', { w: 'Белые', random: 'Случайно', b: 'Чёрные' }, color, k => { color = k }),
       rotate,
       kind === 'random' && h('p', { class: 'hint' }, 'Сервера у игры нет, поэтому соперник найдётся, только если кто-то прямо сейчас ищет партию с теми же правилами и временем. Соединение прямое: соперник технически может увидеть ваш IP-адрес.')),
     h('footer', { class: 'foot' }, button(TITLES[kind][1], () => {
       const tc = parseTc(prefs.tc)
-      const mode = prefs.mode === 'power' ? 'power' : 'classic', picks = prefs.picks === 'random' ? 'random' : 'choose'
-      if (kind === 'local') mode === 'power' ? draftLocal(tc, newDraft(picks === 'random')) : startLocal(tc, turn)
-      else if (kind === 'create') connect({ role: 'host', code: newCode(), tc, mode, picks, hostColor: color })
-      else search(tc, mode, picks)
+      const mode = prefs.mode === 'power' ? 'power' : 'classic', picks = prefs.picks === 'random' ? 'random' : 'choose', scenes = mode === 'power' && prefs.scenes === 'pause' ? 'pause' : 'skip'
+      if (kind === 'local') mode === 'power' ? draftLocal(tc, newDraft(picks === 'random', scenes)) : startLocal(tc, turn)
+      else if (kind === 'create') connect({ role: 'host', code: newCode(), tc, mode, picks, scenes, hostColor: color })
+      else if (kind === 'bot') newBot({ tc, mode, picks, scenes, level: LEVELS[prefs.level] ? prefs.level : 'normal', color: color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : color })
+      else search(tc, mode, picks, scenes)
     }, { cls: 'main wide' })))
   cleanup = stop
 }
@@ -217,19 +256,21 @@ function join() {
   input.focus()
 }
 
-function search(tc, mode, picks) {
+function search(tc, mode, picks, scenes) {
   const stop = idleBoard()
   const status = h('p', { class: 'status', role: 'status' }, 'Подключаемся к сети…')
   let peers = 0
-  const lobby = new Lobby({ key: tcLabel(tc) + (mode === 'power' ? ' power' : ''), onCount: n => { peers = n }, onPair: ({ role, code }) => connect({ role, code, tc, mode, picks, hostColor: 'random', random: true }) })
+  const lobby = new Lobby({ key: tcLabel(tc) + (mode === 'power' ? ' power' : ''), onCount: n => { peers = n }, onPair: ({ role, code }) => connect({ role, code, tc, mode, picks, scenes, hostColor: 'random', random: true }) })
   const t = setInterval(() => { status.textContent = !relaysOnline() ? 'Подключаемся к сети…' : peers ? 'Кто-то есть, договариваемся о партии…' : 'Ждём, когда кто-нибудь начнёт поиск…' }, 700)
   const quit = () => home()
-  screen(head('Поиск соперника', quit), h('div', { class: 'body wait' }, h('div', { class: 'pulse' }), h('p', { class: 'big' }, tcLabel(tc)), mode === 'power' && h('p', { class: 'hint' }, 'Правила: с наборами, ' + PICKS[picks].toLowerCase()), status),
-    h('footer', { class: 'foot' }, button('Отменить', quit, { cls: 'wide' })))
+  screen(head('Поиск соперника', quit), h('div', { class: 'body wait' }, h('div', { class: 'pulse' }), h('p', { class: 'big' }, tcLabel(tc)), mode === 'power' && h('p', { class: 'hint' }, 'Правила: с умениями, ' + PICKS[picks].toLowerCase()), status),
+    h('footer', { class: 'foot' }, checkNet(), button('Отменить', quit, { cls: 'wide' })))
   cleanup = () => { stop(); clearInterval(t); lobby.close() }
 }
 
 // ---------- соединение ----------
+const openNet = () => openDiagnostics(document.body, { getTurn: () => prefs.turn, setTurn: t => { prefs.turn = t; store.set('prefs', prefs) } })
+const checkNet = () => button('Не соединяется? Проверить', openNet, { cls: 'wide' })
 const PROBLEMS = {
   'room-full': 'За этим столом уже двое.',
   'peer-connect-failed': 'Соперник найден, но сети не дают соединиться напрямую. Попробуйте другую сеть, например раздать интернет с телефона, или отключить VPN.',
@@ -237,19 +278,19 @@ const PROBLEMS = {
   role: 'По этому коду нет создателя партии. Попросите новый код.',
   state: 'Данные партии повреждены, продолжить её нельзя.'
 }
-async function connect({ role, code, tc = null, mode = 'classic', picks = 'choose', hostColor, random = false }) {
+async function connect({ role, code, tc = null, mode = 'classic', picks = 'choose', scenes = 'skip', hostColor, random = false }) {
   const stop = idleBoard()
   const status = h('p', { class: 'status', role: 'status' }, 'Подключаемся к сети…')
   const err = h('p', { class: 'err', role: 'alert' }), rules = h('p', { class: 'hint' })
   let session, alive = true, handed = false
   const started = now()
-  const copy = button('Скопировать код', async () => { await copyText(prettyCode(code)); copy.lastChild.textContent = 'Скопировано'; setTimeout(() => { copy.lastChild.textContent = 'Скопировать код' }, 1500) }, { ic: 'copy', cls: 'main wide' })
+  const copy = button('Скопировать код', async () => { await copyText(prettyCode(code)); copy.lastChild.textContent = 'Скопировано'; setTimeout(() => { copy.lastChild.textContent = 'Скопировать код' }, readMs('Скопировано')) }, { ic: 'copy', cls: 'main wide' })
   screen(head(role === 'host' && !random ? 'Ждём соперника' : 'Подключение', home),
     h('div', { class: 'body wait' }, h('div', { class: 'pulse' }),
       !random && h('p', { class: 'big code', 'data-code': code }, prettyCode(code)),
       role === 'host' && !random && h('p', { class: 'hint' }, 'Отправьте код другу. Он нажмёт «Войти по коду», и партия начнётся сама. Не закрывайте игру.'),
       rules, status, err),
-    h('footer', { class: 'foot' }, role === 'host' && !random && copy, button('Отменить', home, { cls: 'wide' })))
+    h('footer', { class: 'foot' }, role === 'host' && !random && copy, checkNet(), button('Отменить', home, { cls: 'wide' })))
   const t = setInterval(() => {
     const s = (now() - started) / 1000
     status.textContent = relaysOnline() ? (role === 'host' && !random ? 'Стол открыт, соперник ещё не вошёл' : s < 25 ? 'Ищем стол соперника…' : 'Пока не находим. Проверьте код и то, что у соперника открыта игра. Поиск продолжается.')
@@ -259,11 +300,11 @@ async function connect({ role, code, tc = null, mode = 'classic', picks = 'choos
   const identity = await newIdentity()
   if (!alive) return
   const channel = new Channel({ code, identity })
-  session = new Session({ role, transport: channel, name: myName(), tc, mode, picks, hostColor })
+  session = new Session({ role, transport: channel, name: myName(), tc, mode, picks, scenes, sceneTime, hostColor })
   channel.onProblem = p => { if (PROBLEMS[p]) err.textContent = PROBLEMS[p] }
   const off = session.on(type => {
     // Правила задаёт создатель, гость видит их до начала партии.
-    if (type === 'peer') rules.textContent = `Правила: ${MODES[session.mode].toLowerCase()}${session.mode === 'power' ? `, ${PICKS[session.picks].toLowerCase()}` : ''}, ${tcLabel(session.tc)}`
+    if (type === 'peer') rules.textContent = `Правила: ${MODES[session.mode].toLowerCase()}${session.mode === 'power' ? `, ${PICKS[session.picks].toLowerCase()}` : ''}, ${tcLabel(session.tc)}${session.scenes === 'pause' ? '. Эффекты ставят игру на паузу' : ''}`
     if (type === 'error') err.textContent = PROBLEMS[session.error] ?? 'Не удалось начать партию.'
     if (type === 'start' || type === 'sync' || type === 'draft') { off(); handed = true; startOnline(session, channel, { role, code, identity }) }
   })
@@ -271,7 +312,7 @@ async function connect({ role, code, tc = null, mode = 'classic', picks = 'choos
 function resumeSaved(s) {
   const channel = new Channel({ code: s.code, identity: s.identity, peerId: s.peerId })
   let session = null
-  try { session = new Session({ role: s.role, transport: channel, name: myName(), saved: s }) } catch (e) { console.warn('Сохранение не открылось', e) }
+  try { session = new Session({ role: s.role, transport: channel, name: myName(), saved: s, sceneTime }) } catch (e) { console.warn('Сохранение не открылось', e) }
   if (!session || (!session.match && session.phase !== 'draft')) {
     session ? session.leave() : channel.close()
     store.set('session', null)
@@ -315,11 +356,13 @@ function startOnline(session, channel, seat) {
   enter()
   if (power && session.phase !== 'draft' && seat.flowNo === session.matchNo) { flow.bind(session.match.moves.length); flow.load(seat.flow, M.current(session.match)) }
   session.on((type, data) => {
+    holdShow()
     if (type === 'status') problem = null
     if (type === 'draft') { if (game.screen !== 'pick') { game.choice = null; enter() } else refresh(false) }
     if (type === 'start') { flow.n = null; enter(); beep('start'); if (power) showSets(true) }
     if (type === 'sync' && game.screen !== (session.phase === 'draft' ? 'pick' : 'game')) enter()
     if (['start', 'sync', 'takeback', 'draft'].includes(type)) dropShow()
+    if (type === 'reveal') remember(data)
     if (type === 'reveal' && data.color !== session.color && !session.match.result) toast(`Соперник раскрыл набор: ${SETS[data.set].name}`)
     if (type === 'move') { if (power) perform(session.color); viewPly = null; moveSound(session.match); starCheck() }
     if (type === 'end') { premove = null; beep('end') }
@@ -334,7 +377,7 @@ function startOnline(session, channel, seat) {
   refresh(false)
 }
 function firePremove() {
-  if (!premove || !game?.session?.myTurn) return
+  if (!premove || !game || (game.session ? !game.session.myTurn : M.turnOf(game.match()) !== game.color)) return
   const { from, to } = premove
   premove = null
   const options = C.legalMoves(M.current(game.match()), from).filter(x => x.to === to)
@@ -359,10 +402,10 @@ function startLocal(tc, turn) {
   refresh(false)
 }
 
-// ---------- режим «С наборами» за одним экраном ----------
+// ---------- режим «С умениями» за одним экраном ----------
 // Сначала по очереди выбираются наборы, между игроками всегда шторка.
 // При случайной раздаче каждый под своей шторкой только видит, что ему выпало.
-const newDraft = random => ({ picks: random ? { w: randomSet(), b: randomSet() } : { w: null, b: null }, at: 'w', choice: null, random })
+const newDraft = (random, scenes = 'skip') => ({ scenes, picks: random ? { w: randomSet(), b: randomSet() } : { w: null, b: null }, at: 'w', choice: null, random })
 function draftLocal(tc, state) {
   cleanup(); cleanup = () => {}
   game = {
@@ -373,7 +416,7 @@ function draftLocal(tc, state) {
       state.picks[state.at] = key
       game.choice = null
       if (state.at === 'w') { state.at = 'b'; game.persist(); return handOver() }
-      playLocal(M.createMatch(tc, { sets: state.picks, unlock: UNLOCK }), { fresh: true, random: state.random })
+      playLocal(M.createMatch(tc, { sets: state.picks, unlock: UNLOCK }, { scenes: state.scenes }), { fresh: true, random: state.random })
     }
   }
   const handOver = () => {
@@ -393,7 +436,7 @@ function playLocal(match, { fresh = false, draft = null, seen = null, random = f
     kind: 'local', power: true, match: () => match, color: null, problem: () => null,
     nameOf: c => SIDE[c], scoreOf: () => null, seen: seen ?? { ...M.current(match).led.open },
     persist() { flow.bind(match.moves.length); store.set('local', match.result ? null : { phase: 'play', snap: M.snapshot(match, now(), { open: true }), flow: flow.save(), seen: game.seen, random }) },
-    restart() { game.persist(); draftLocal(tc, newDraft(random)) },
+    restart() { game.persist(); draftLocal(tc, newDraft(random, match.scenes)) },
     leave: home, close() { game.persist() }
   }
   flow.n = null
@@ -409,24 +452,135 @@ function resumeLocal(s) {
   const bad = () => { store.set('local', null); home(); toast('Сохранение повреждено') }
   if (s.phase === 'draft') {
     const random = s.random === true, dealt = [s.picks?.w, s.picks?.b].every(k => M.validSet(k) || (!random && k === null))
-    return dealt && ['w', 'b'].includes(s.at) && (s.at === 'w' || s.picks.w) ? draftLocal(s.tc ?? null, { picks: s.picks, at: s.at, choice: s.choice ?? null, random }) : bad()
+    return dealt && ['w', 'b'].includes(s.at) && (s.at === 'w' || s.picks.w) ? draftLocal(s.tc ?? null, { picks: s.picks, at: s.at, choice: s.choice ?? null, random, scenes: s.scenes === 'pause' ? 'pause' : 'skip' }) : bad()
   }
-  const match = M.restore(s.snap, now(), {}, { allowUnlock: true })
+  const match = M.restore(s.snap, now(), {}, { allowUnlock: true, grace: sceneTime, renew: true })
   if (!match || !match.power) return bad()
   playLocal(match, { draft: s.flow, seen: s.seen, random: s.random === true })
 }
+
+// ---------- партия с ботом ----------
+// Запасной ход: если бот не ответил или ошибся, партия не должна встать.
+function anyMove(m, c) {
+  const some = list => list[Math.floor(Math.random() * list.length)]
+  if (!m.power) return C.toUci(some(Array.from({ length: 64 }, (_, s) => C.legalMoves(M.current(m), s)).flat()))
+  const f = new Flow(), S = M.current(m)
+  f.bind(m.moves.length)
+  for (let step = 0; step < 6; step++) {
+    const x = f.scene(S, c), pool = x.options?.length ? x.options.map(o => o.v) : x.moves.map(o => o.str)
+    if (x.act) return x.act
+    if (!pool.length) return null
+    const act = f.take(some(pool), x)
+    if (act) return act
+  }
+  return null
+}
+function newBot(o) {
+  const foe = C.other(o.color), random = o.picks === 'random'
+  if (o.mode !== 'power') return playBot(M.createMatch(o.tc), o, { fresh: true })
+  cleanup(); cleanup = () => {}
+  const picks = { [o.color]: random ? randomSet() : null, [foe]: randomSet() }
+  game = {
+    kind: 'bot', power: true, drafting: { picks, at: o.color, random }, match: () => null, color: o.color, problem: () => null, screen: 'pick', choice: null,
+    nameOf: c => (c === o.color ? myName() : 'Бот'), scoreOf: () => null, leave: home, close() {}, persist() {},
+    pick(key) { playBot(M.createMatch(o.tc, { sets: { ...picks, [o.color]: key }, unlock: UNLOCK }, { scenes: o.scenes }), o, { fresh: true }) }
+  }
+  pickScreen()
+}
+function playBot(match, o, { fresh = false, draft = null, seen = null } = {}) {
+  const power = !!match.power, engine = createBot({ level: o.level })
+  premove = null; viewPly = null
+  const own = {
+    kind: 'bot', power, color: o.color, engine, level: o.level, thinking: false, turnNo: 0, match: () => match, problem: () => null,
+    nameOf: c => (c === o.color ? myName() : 'Бот'), scoreOf: () => null, seen,
+    persist() { if (power) flow.bind(match.moves.length); store.set('bot', match.result ? null : { o, snap: M.snapshot(match, now(), { open: true }), flow: power ? flow.save() : null, seen: own.seen }) },
+    restart() { newBot({ ...o, color: C.other(o.color) }) },
+    leave: home, close() { stopBot(own); own.engine.close?.(); own.persist() }
+  }
+  game = own
+  M.resume(match, now())
+  flow.n = null
+  gameScreen()
+  turnTo(o.color)
+  if (power) { flow.bind(match.moves.length); flow.load(draft, M.current(match)); starCheck() }
+  if (fresh) beep('start')
+  own.persist()
+  refresh(false)
+  botTurn()
+}
+function resumeBot(s) {
+  const o = s?.o, m = ['w', 'b'].includes(o?.color) && M.restore(s.snap, now(), {}, { allowUnlock: true, grace: sceneTime, renew: true })
+  if (!m || !!m.power !== (o.mode === 'power')) { store.set('bot', null); home(); return toast('Сохранение повреждено') }
+  playBot(m, o, { draft: s.flow, seen: s.seen })
+}
+// Ответ, которого бот ждёт сейчас, больше не нужен.
+function stopBot(own = game) { own.turnNo++; own.thinking = false; own.engine?.stop() }
+const sleep = ms => new Promise(done => setTimeout(done, ms))
+// shown — конец сцены моего хода: бот думает во время неё, а отвечает после. В режиме паузы ждёт и с раздумьем.
+async function botTurn(shown = null) {
+  const own = game, m = own.match(), c = C.other(own.color), id = ++own.turnNo
+  const live = () => game === own && own.turnNo === id && !m.result
+  if (m.result || M.turnOf(m) !== c) return
+  own.thinking = true
+  refresh(false)
+  if (m.scenes === 'pause') while (live() && (show?.lock || left() > 0)) await sleep(60)
+  if (!live()) return
+  const usual = { easy: 400, normal: 1000, hard: 2000 }[own.level] ?? 1000, budgetMs = m.tc ? Math.min(usual, M.remaining(m, c, now()) / 20) : usual
+  let done = null
+  try { [done] = await Promise.all([own.engine?.think({ kind: own.power ? 'power' : 'classic', match: m, color: c, budgetMs }), shown, sleep(350)]) } catch (e) { console.warn('Бот не ответил', e) }
+  if (!live()) return
+  own.thinking = false
+  const a = own.power ? done?.act : done?.uci
+  if (a && botPlay(a)) return
+  if (done) console.warn('Ход бота не принят', JSON.stringify(done))
+  for (let i = 0; i < 20; i++) if (botPlay(anyMove(m, c))) return
+}
+// Ход любой стороны в партии с ботом.
+function botPlay(a) {
+  const own = game, m = own.match()
+  if (!a || left() > 0) return false
+  const rec = M.play(m, a, now(), null, own.power ? { grace: sceneTime } : {})
+  if (!rec || rec.need) return false
+  const shown = own.power ? perform(own.color) : null
+  viewPly = null
+  moveSound(m)
+  if (m.result) { premove = null; setTimeout(() => beep('end'), 180) }
+  if (own.power) starCheck()
+  own.persist()
+  refresh(!own.power)
+  if (m.result) return true
+  if (M.turnOf(m) !== own.color) botTurn(shown)
+  else if (!own.power) firePremove()
+  return true
+}
+// Возврат снимает ответ бота вместе со своим ходом.
+const botUndo = () => M.undoTo(game.match(), game.color)
+function undoBot() {
+  const m = game.match(), to = botUndo()
+  if (to === null || !M.truncate(m, to, now())) return
+  stopBot()
+  premove = null; viewPly = null
+  dropShow()
+  flow.clear()
+  game.persist()
+  refresh(false)
+  botTurn()
+}
+
 const turnTo = c => { board.flip(c === 'b'); boardB.flip(c === 'b') }
 
 // Шторка передачи устройства: под ней нет ни мин, ни черновика, часы стоят.
 let shade = null
 function raise(text, scene = false) {
   shade?.remove()
-  toasts.replaceChildren() // сообщение предыдущему игроку не для следующего
+  // Личные сообщения предыдущего игрока убираем, общие ждут под шторкой: их время не идёт.
+  const next = game.drafting?.at ?? M.turnOf(game.match())
+  dropToasts(t => t.to && t.to !== next)
   shade = curtain({ ...text, onReady: () => {
     shade?.remove(); shade = null
     app.inert = false
     if (game.screen === 'game') { M.resume(game.match(), now()); starCheck() }
-    if (scene) { unveiled(); replay(game.match().moves.length) } else refresh(false)
+    if (scene) { unveiled(); replay(game.match().moves.length, true) } else refresh(false)
     if (game.screen === 'game') board.el.focus({ preventScroll: true })
   } })
   app.inert = true
@@ -455,12 +609,13 @@ function starCheck() {
   const me = viewer(), open = M.current(game.match()).led?.open
   if (!open || !me) return
   game.seen ??= { ...open }
-  if (open[me] && !game.seen[me]) toast('Звезда открыта')
+  if (open[me] && !game.seen[me]) toast('Звезда открыта', me)
   game.seen[me] = open[me]
 }
 
 function commit(uci) {
   if (game.power) return act(uci)
+  if (game.kind === 'bot') return botPlay(uci)
   if (game.kind === 'online') return game.session.move(uci)
   const m = game.match()
   if (!M.play(m, uci, now())) return false
@@ -478,7 +633,8 @@ const ui = {}
 // Уход с экрана партии закрывает её, а смена экрана внутри той же партии (выбор набора ↔ игра) нет.
 function leaving(extra = () => {}) {
   const own = game
-  return () => { extra(); dropShow(); if (game === own && !own.swap) { own.close(); game = null; dropShade() } }
+  // home() обнуляет game раньше уборки, поэтому паузу сцены сверяем всегда.
+  return () => { extra(); dropShow(); if (game === own && !own.swap) { own.close(); game = null; dropShade() } holdShow() }
 }
 function within(make) { const own = game; own.swap = true; make(); own.swap = false }
 function dropShade() { shade?.remove(); shade = null; app.inert = false }
@@ -499,16 +655,16 @@ function gameScreen() {
     game.power && (ui.again = h('button', { type: 'button', 'aria-label': 'Повторить сцену', onclick: again }, h('span', { class: 'ic', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 3.5v4.2h-4.2M10 9l5 3l-5 3z"/></svg>' }))),
     h('button', { type: 'button', 'aria-label': 'Повернуть доску', title: 'Повернуть доску (F)', onclick: turnBoard }, icon('flip')))
   ui.power = game.power ? h('div', { class: 'power' }) : null
-  within(() => screen(head(game.kind === 'online' ? 'Партия' : 'Вдвоём за экраном'), h('div', { class: 'info' }, ui.title, game.power && h('button', { type: 'button', class: 'link-btn', onclick: () => showSets() }, 'Наборы'),
-    game.power && h('button', { type: 'button', class: 'round gear', 'aria-label': 'Настройки', title: 'Настройки', onclick: openSettings }, icon('gear'))), ...(game.power ? [ui.nav, ui.moves] : [ui.moves, ui.nav]), ui.power, ui.notice, ui.actions))
+  within(() => screen(head(game.kind === 'online' ? 'Партия' : game.kind === 'bot' ? 'Партия с ботом' : 'Вдвоём за экраном'), h('div', { class: 'info' }, ui.title, game.power && h('button', { type: 'button', class: 'link-btn', onclick: () => showSets() }, 'Наборы'),
+    h('button', { type: 'button', class: 'round gear', 'aria-label': 'Настройки', title: 'Настройки', onclick: openSettings }, icon('gear'))), ...(game.power ? [ui.nav, ui.moves] : [ui.moves, ui.nav]), ui.power, ui.notice, ui.actions))
   const t = setInterval(tick, 100)
   const save = setInterval(() => {
-    if (game?.power) game.match().result || game.persist()
+    if (game?.power || game?.kind === 'bot') game.match().result || game.persist()
     else if (game?.session && !game.match().result) store.set('session', { ...store.get('session', {}), ...game.session.save() })
   }, 3000)
   cleanup = leaving(() => { clearInterval(t); clearInterval(save) })
 }
-const turnBoard = () => { finishShow(); board.flip(); boardB.flip(board.flipped); refresh(false) }
+const turnBoard = () => { if (locked()) return; finishShow(); board.flip(); boardB.flip(board.flipped); refresh(false) }
 
 function tick() {
   if (!game) return
@@ -516,15 +672,32 @@ function tick() {
   if (!m) return
   if (game.kind === 'online') game.session.tick()
   else if (m.tc && !m.result && M.remaining(m, M.turnOf(m), now()) <= 0) { M.flag(m, M.turnOf(m), now()); board.clear(); beep('end'); refresh() }
-  if (game) { clocks(); if (ui.wait) ui.wait() }
+  if (game) { clocks(); if (ui.wait) ui.wait(); holding() }
 }
-const go = p => { finishShow(); const n = game.match().moves.length; viewPly = p >= n ? null : Math.max(0, p); board.selected = null; refresh() }
+// Режим «эффекты ставят игру на паузу»: сколько мс ещё стоят часы и ждут ходы.
+function left() {
+  const m = game?.match()
+  return !m || m.result || m.scenes !== 'pause' ? 0 : M.sceneLeft(m, now())
+}
+const locked = () => !!show?.lock && left() > 0
+const holdText = () => `Пауза: эффект · ${(left() / 1000).toFixed(1).replace('.', ',')} с`
+function holding() {
+  if (!game.power) return
+  const on = left() > 0 && !shade
+  if (on) ui.title.textContent = holdText() + (game.session && !game.session.connected ? ' · нет связи' : '')
+  if (on === !!game.held) return
+  game.held = on
+  if (!on) refresh(false)
+}
+const go = p => { if (locked()) return; finishShow(); const n = game.match().moves.length; viewPly = p >= n ? null : Math.max(0, p); board.selected = null; refresh() }
 const step = d => {
+  if (locked()) return
   const ply = (viewPly ?? game.match().moves.length) + d
   // Шаг вперёд на одну очередь показывает её сцену, прыжки идут без сцен.
   if (d === 1 && game.power && hasScene(ply)) { finishShow(); replay(ply) } else go(ply)
 }
 function again() {
+  if (locked()) return
   const ply = viewPly ?? game.match().moves.length
   if (hasScene(ply)) { finishShow(); replay(ply) }
 }
@@ -539,12 +712,13 @@ function clocks() {
   const m = game.match()
   if (!m.tc) return
   for (const c of ['w', 'b']) {
-    const el = ui['clock_' + c], left = M.remaining(m, c, now())
+    const el = ui['clock_' + c], rest = M.remaining(m, c, now())
     if (!el) continue
-    const text = fmt(left)
+    if (left() > 0 && !shade && M.turnOf(m) === c) el.dataset.hold = holdText(); else delete el.dataset.hold
+    const text = fmt(rest)
     if (el.textContent !== text) el.textContent = text
     el.classList.toggle('on', !m.result && M.turnOf(m) === c)
-    el.classList.toggle('low', left < 20000)
+    el.classList.toggle('low', rest < 20000)
   }
 }
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }
@@ -597,7 +771,7 @@ function refresh(animate = true) {
   strip(strips.bottom, bottom, mat)
   strip(strips.top, C.other(bottom), mat)
   clocks()
-  ui.title.textContent = openingName(m.moves) ?? (n ? 'Дебют не из справочника' : 'Начальная позиция')
+  ui.title.textContent = game.thinking ? 'Бот думает…' : openingName(m.moves) ?? (n ? 'Дебют не из справочника' : 'Начальная позиция')
   const cell = i => m.moves[i] && h('button', { type: 'button', class: i + 1 === ply ? 'now' : '', 'aria-current': i + 1 === ply ? 'true' : null, onclick: () => go(i + 1) }, ruSan(m.moves[i].san))
   ui.moves.replaceChildren(...Array.from({ length: Math.ceil(n / 2) }, (_, i) => h('li', {}, h('span', {}, i + 1 + '.'), cell(2 * i), cell(2 * i + 1))))
   ui.moves.querySelector('.now')?.scrollIntoView({ block: 'nearest' })
@@ -606,17 +780,17 @@ function refresh(animate = true) {
   actions()
 }
 
-// ---------- экран партии с наборами ----------
+// ---------- экран партии с умениями ----------
 const flow = new Flow() // черновик текущей очереди
 let scene = null // что сейчас показано и что можно выбрать
 
 // Чьими глазами смотрим. За шторкой и после партии за одним экраном — ничьими.
 function viewer() {
-  if (game.kind === 'online') return game.session.color
+  if (game.kind !== 'local') return game.color
   const m = game.match()
   return shade || !m || m.result ? null : game.handing ?? M.turnOf(m)
 }
-const canAct = m => viewPly === null && !m.result && viewer() === M.turnOf(m) && !M.current(m).needReveal?.length && (game.kind === 'local' || (game.session.connected && !game.session.waiting))
+const canAct = m => viewPly === null && !m.result && viewer() === M.turnOf(m) && !M.current(m).needReveal?.length && !(left() > 0) && (!game.session || (game.session.connected && !game.session.waiting))
 function plainBoard() {
   app.classList.remove('split')
   boards.replaceChildren(board.el)
@@ -676,7 +850,7 @@ let show = null, held = null // held — что нарисовать на дос
 function castOf(ply, me) {
   const m = game.match(), rec = m.moves[ply - 1]
   if (!rec) return { list: [] }
-  const [before, after] = [m.states[ply - 1], m.states[ply]].map(S => (game.kind === 'local' ? mask(veil(S, me), me) : S))
+  const [before, after] = [m.states[ply - 1], m.states[ply]].map(S => (game.session ? S : mask(veil(S, me), me)))
   try { return { ply, before, after, rec, list: plan({ before, after, rec, viewer: me }) } } catch (e) { console.warn('Сцена не построена', e); return { list: [] } }
 }
 const hasScene = ply => castOf(ply, viewer()).list.length > 0
@@ -690,18 +864,21 @@ function perform(me) {
   if (!cast.list.length) return null
   // На досках мог остаться черновик или просмотр истории: сцена начинается с положения до очереди.
   if (cut || viewPly !== null || scene?.mode !== 'idle') { viewPly = null; flow.clear(); drawBefore(cast, me) }
-  return run(cast, me, true)
+  return run(cast, me, true, game.match().scenes === 'pause')
 }
 // Повтор записи номер ply: черновик текущей очереди при этом не теряется.
-function replay(ply) {
+function replay(ply, lock = false) {
   const me = viewer(), cast = castOf(ply, me)
   viewPly = ply >= game.match().moves.length ? null : ply
   board.selected = null
-  if (cast.list.length) { drawBefore(cast, me); run(cast, me, false) }
+  // После шторки режим паузы доигрывает ход соперника целиком, повтор из истории можно пропустить.
+  if (cast.list.length) { drawBefore(cast, me); run(cast, me, false, lock && left() > 0) }
   refresh(false)
 }
-function run({ before, after, rec }, me, live) {
-  const own = game, mark = show = { live }, shown = new Promise(done => {
+function run({ before, after, rec }, me, live, lock = false) {
+  // Повтор из истории без связи не ждёт её: он ничего не решает в партии.
+  if (!live) vfx.default.resume()
+  const own = game, mark = show = { live, lock }, shown = new Promise(done => {
     mark.settle = () => {
       if (show !== mark) return
       const rest = held
@@ -711,11 +888,17 @@ function run({ before, after, rec }, me, live) {
       done()
     }
   })
-  Promise.resolve().then(() => show === mark && vfx.play({ before, after, rec, viewer: me, board, boardB, badge: ui.badges[rec.c]?.isConnected ? ui.badges[rec.c] : null, settle: mark.settle }))
+  Promise.resolve().then(() => show === mark && vfx.play({ before, after, rec, viewer: me, board, boardB, badge: ui.badges[rec.c]?.isConnected ? ui.badges[rec.c] : null, settle: mark.settle, lock }))
     .catch(e => console.warn('Сцена прервана', e)).then(mark.settle)
   return shown
 }
-function finishShow() { const own = show; if (own) { vfx.skip(); own.settle() } }
+// Обрыв связи замораживает сцену с табличкой и звуком, связь вернулась — идут дальше с того же места.
+// Партия кончилась или соперник ушёл насовсем — ждать нечего, сцена доигрывает.
+function holdShow() {
+  const s = game?.session, off = !!s && !s.connected && !s.left && !s.match?.result
+  if (off) vfx.default.pause(); else vfx.default.resume()
+}
+function finishShow() { const own = show; if (own && !locked()) { vfx.skip(); own.settle() } }
 function dropShow() { show = held = null; vfx.clear() }
 // Любое нажатие сразу завершает сцену и попадает уже в готовое положение.
 addEventListener('pointerdown', finishShow, true)
@@ -723,14 +906,16 @@ addEventListener('keydown', finishShow, true)
 
 function act(a) {
   const m = game.match(), n = m.moves.length
+  if (left() > 0) return false
+  if (game.kind === 'bot') { const ok = botPlay(a); if (!ok) { toast('Так сходить нельзя'); refresh(false) } return ok }
   if (game.kind === 'online') {
     const ok = game.session.move(a)
-    if (!ok && !game.session.waiting) toast('Так сходить нельзя')
+    if (!ok && !game.session.waiting) toast('Так сходить нельзя', game.session.color)
     refresh(false)
     return !!ok
   }
-  const before = M.turnOf(m), rec = M.play(m, a, now())
-  if (!rec || rec.need) { toast('Так сходить нельзя'); refresh(false); return false }
+  const before = M.turnOf(m), rec = M.play(m, a, now(), null, { grace: sceneTime })
+  if (!rec || rec.need) { toast('Так сходить нельзя', before); refresh(false); return false }
   const shown = perform(before), own = game
   viewPly = null
   flow.bind(n + 1)
@@ -769,11 +954,13 @@ function ask(title, options) {
   })
 }
 
-const sideWord = c => (game.kind === 'online' ? (c === game.session.color ? 'Вы' : 'Соперник') : SIDE[c])
+const sideWord = c => (game.kind === 'local' ? SIDE[c] : c === game.color ? 'Вы' : game.kind === 'bot' ? 'Бот' : 'Соперник')
 function turnText(m, S) {
   if (m.result) return 'Партия окончена'
   if (viewPly !== null) return 'Просмотр прошлой позиции'
+  if (left() > 0) return holdText()
   if (game.session && !game.session.connected) return 'Нет связи'
+  if (game.thinking) return 'Бот думает…'
   const c = M.turnOf(m), who = sideWord(c), you = who === 'Вы', many = game.kind === 'local' || you
   if (game.session?.waiting) return 'Соперник проверяет мину…'
   // Есть ли у него спасение и может ли он вернуть фигуры, знает только программа соперника: его набор ещё скрыт.
@@ -786,7 +973,7 @@ function turnText(m, S) {
 function refreshPower(animate) {
   const m = game.match(), n = m.moves.length, ply = viewPly ?? n, v = M.view(m, ply), me = viewer(), can = canAct(m)
   // За одним экраном движок знает чужую мину, поэтому черновик строим без неё.
-  const S = game.kind === 'local' ? veil(v.S, me) : v.S
+  const S = game.session ? v.S : veil(v.S, me)
   flow.bind(n)
   scene = flow.scene(S, can ? me : null)
   if (scene.broken) { flow.clear(); scene = flow.scene(S, can ? me : null) }
@@ -797,11 +984,11 @@ function refreshPower(animate) {
   strip(strips.top, C.other(bottom), mat)
   clocks()
   ui.title.textContent = turnText(m, S)
-  const cell = x => (x ? h('button', { type: 'button', class: x.ply === ply ? 'now' : '', 'aria-current': x.ply === ply ? 'true' : null, title: x.text, 'aria-label': x.text, onclick: () => go(x.ply) }, moveText(m, x)) : h('span', {}))
+  const cell = x => (x ? h('button', { type: 'button', class: x.ply === ply ? 'now' : '', 'aria-current': x.ply === ply ? 'true' : null, title: [x.text, ...newsAt(x.ply).map(e => `${sideWord(e.c)}: ${e.text}`)].join('\n'), 'aria-label': x.text, onclick: () => go(x.ply) }, moveText(m, x)) : h('span', {}))
   ui.moves.replaceChildren(...M.rows(m).map((r, i) => h('li', {}, h('span', {}, i + 1 + '.'), r.map(cell))))
   const done = m.moves[ply - 1]
   if (done && animate && viewPly === null && scene.mode === 'idle') board.say.textContent = `${SIDE[done.c]}: ${done.san}`
-  powerPanel(m, S, me, can, effectsFor({ ...S, pos: scene.pos, led: scene.led }, me).list, done)
+  powerPanel(m, S, me, can, effectsFor({ ...S, pos: scene.pos, led: scene.led }, me).list)
   ui.again.disabled = !hasScene(ply)
   ui.again.title = ui.again.disabled ? 'В этой очереди сцены нет' : 'Повторить сцену (R)'
   notice()
@@ -828,10 +1015,18 @@ function moveText(m, x) {
 
 function drawBoards(S, v, me, can, animate) {
   const { A, B } = scene, draft = scene.mode !== 'idle', two = !!B
+  // Доски меняются местами только по кнопке, сначала крупная A.
+  if (!two) setBig(board)
+  need = !two || !can || scene.act ? null
+    : scene.on === 'AB' ? { on: 'AB', text: 'Ответ на любой доске' }
+    : S.gift && !flow.active && P.giftOptions(S).length ? { on: 'B', text: 'Перенос с доски B' }
+    : ['A', 'B'].includes(scene.on) ? { on: scene.on, text: `Выбор на доске ${scene.on}` } : null
+  drawSwap()
   if (app.classList.contains('split') !== two) {
     animate = false
     app.classList.toggle('split', two)
-    boards.replaceChildren(...(two ? [board.el, boardB.el] : [board.el]))
+    boards.replaceChildren(...(two ? [board.el, boardB.el, swap] : [board.el]))
+    placeToasts()
   }
   board.set(A, { animate, last: draft ? scene.last : v.last, check: draft ? scene.check : v.check })
   board.setTag(two ? 'A' : null)
@@ -853,7 +1048,18 @@ function drawBoards(S, v, me, can, animate) {
   markMovable()
 }
 
-function powerPanel(m, S, me, can, effects, done) {
+function newsAt(ply) {
+  const m = game.match(), rec = m.moves[ply - 1]
+  return rec ? [...eventsOf(m.states[ply - 1], m.states[ply], rec), ...(game.notes?.get(rec) ?? [])] : []
+}
+// Набор может открыться и без хода: такую новость держим при последней записи.
+function remember({ color, set }) {
+  const rec = game.match().moves.at(-1), text = `Раскрыт набор: ${SETS[set].name}`
+  if (!rec || game.match().moves.some(x => x.c === color && x.events?.includes(text))) return
+  game.notes ??= new WeakMap()
+  game.notes.set(rec, [...(game.notes.get(rec) ?? []), { c: color, text }])
+}
+function powerPanel(m, S, me, can, effects) {
   const box = [], live = viewPly === null && !m.result
   // Кнопки умений появились под неподвижным указателем: описание ждёт настоящего движения.
   if (!ui.power.querySelector('.pw')) ui.power.classList.remove('aimed')
@@ -865,10 +1071,10 @@ function powerPanel(m, S, me, can, effects, done) {
     if (can && S.gift && P.giftOptions(S).length) box.push(button('Перенести фигуру с доски B', () => { flow.transfer(); touch() }, { cls: 'main', ic: 'next' }))
     box.push(powerBar({ set: S.sets[me], status: P.status(S, me), active: null, disabled: !can, onStart: i => { flow.start(i); touch(); (scene.on === 'B' ? boardB : board).el.focus({ preventScroll: true }) } }))
   }
-  if (scene.mode === 'idle' || S.fork) {
-    if (done?.events?.length && !S.fork) box.push(h('p', { class: 'hint events' }, done.events.join('. ')))
-    if (effects.length) box.push(effectsList(effects))
-  }
+  // Событие видно до следующего хода того же игрока, в том числе во время черновика.
+  const news = recentEvents(m.moves, viewPly ?? m.moves.length, newsAt)
+  if (news.length) box.push(h('ul', { class: 'events', 'aria-label': 'События последних ходов' }, news.map(e => h('li', {}, h('b', {}, `${sideWord(e.c)}:`), ' ', e.text))))
+  if ((scene.mode === 'idle' || S.fork) && effects.length) box.push(effectsList(effects))
   ui.power.replaceChildren(...box)
 }
 function draftPanel(S, me) {
@@ -898,7 +1104,7 @@ function forkBar(S, can) {
 // Описание обоих наборов, доступное в любой момент партии, и сколько каждый потерял до звезды.
 let setsDlg = null
 function showSets(fresh = false) {
-  const m = game.match(), S = M.current(m), me = viewer() ?? (board.flipped ? 'b' : 'w'), online = game.kind === 'online', pair = [me, C.other(me)]
+  const m = game.match(), S = M.current(m), me = viewer() ?? (board.flipped ? 'b' : 'w'), online = game.kind !== 'local', pair = [me, C.other(me)]
   setsDlg?.close()
   const from = document.activeElement, row = from?.closest?.('.strip')
   const dlg = setsDlg = setsDialog({ mine: shownSet(pair[0]), foe: shownSet(pair[1]), names: online ? ['Ваш набор', 'Набор соперника'] : pair.map(c => 'Набор ' + OF[c]) }), dealt = game.session?.picks === 'random'
@@ -938,16 +1144,16 @@ function pickScreen() {
   board.flip(c === 'b')
   board.set(C.initialState().board, { animate: false })
   Object.assign(ui, { picked: null, notice: h('div', { class: 'notice', 'aria-live': 'polite' }), foot: h('footer', { class: 'foot' }), about: h('div', { class: 'body' }) })
-  within(() => screen(head(game.session ? (game.session.picks === 'random' ? 'Случайный набор' : 'Выбор набора') : `Набор для ${OF[c]}`, () => game.leave()), ui.about, ui.notice, ui.foot))
+  within(() => screen(head(game.session ? (game.session.picks === 'random' ? 'Случайный набор' : 'Выбор набора') : game.kind === 'bot' ? (game.drafting.random ? 'Случайный набор' : 'Выбор набора') : `Набор для ${OF[c]}`, () => game.leave()), ui.about, ui.notice, ui.foot))
   const t = setInterval(() => ui.wait?.(), 300)
   cleanup = leaving(() => clearInterval(t))
   refresh(false)
 }
 function refreshPick() {
-  const s = game.session, random = s ? s.picks === 'random' : game.drafting.random, mine = s?.draft?.mine?.set ?? null, c = s ? s.color : game.drafting.at
+  const s = game.session, bot = game.kind === 'bot', random = s ? s.picks === 'random' : game.drafting.random, mine = s?.draft?.mine?.set ?? null, c = s ? s.color : game.drafting.at
   const line = (name, text) => h('p', { class: 'caption' }, h('b', {}, name), ' · ' + text)
-  strips.top.replaceChildren(line(game.nameOf(C.other(c)), s ? (s.draft?.theirs ? 'набор готов' : random ? 'получает набор' : 'выбирает набор') : random ? 'набор скрыт' : game.drafting.picks[C.other(c)] ? 'выбор сделан' : 'выбирают после вас'))
-  strips.bottom.replaceChildren(line(game.nameOf(c), mine ? 'набор готов' : random ? 'набор выпал случайно' : s ? 'выбираете набор' : 'выбирают набор'))
+  strips.top.replaceChildren(line(game.nameOf(C.other(c)), s ? (s.draft?.theirs ? 'набор готов' : random ? 'получает набор' : 'выбирает набор') : random || bot ? 'набор скрыт' : game.drafting.picks[C.other(c)] ? 'выбор сделан' : 'выбирают после вас'))
+  strips.bottom.replaceChildren(line(game.nameOf(c), mine ? 'набор готов' : random ? 'набор выпал случайно' : s || bot ? 'выбираете набор' : 'выбирают набор'))
   // Список не пересобираем без нужды, чтобы не сбивать прокрутку.
   const state = shade ? 'shade' : mine ?? 'open'
   if (ui.picked !== state) {
@@ -956,7 +1162,7 @@ function refreshPick() {
     ui.about.replaceChildren(...(shade ? [] : mine
       ? [h('div', { class: 'pulse' }), h('p', { class: 'big' }, SETS[mine].name), h('p', { class: 'status', role: 'status' }, random ? 'Набор выпал случайно. Ждём соперника' : 'Ждём выбор соперника')]
       : random ? (s ? [h('p', { class: 'status', role: 'status' }, 'Раздаём наборы…')] : setCard(game.drafting.picks[c]))
-      : [h('p', { class: 'hint' }, `${s ? 'Вы играете ' + BY[c] + '. ' : ''}Соперник не увидит ваш набор, пока вы не примените умение.`), ...pickCards()]))
+      : [h('p', { class: 'hint' }, `${s || bot ? 'Вы играете ' + BY[c] + '. ' : ''}Соперник не увидит ваш набор, пока вы не примените умение.`), ...pickCards()]))
   }
   ui.foot.replaceChildren(...(shade || mine || (random && s) ? [] : random ? [button('Играть', () => game.pick(game.drafting.picks[c]), { cls: 'main wide' })] : [button(game.choice ? `Выбрать «${SETS[game.choice].name}»` : 'Выберите набор', () => {
     if (s) s.pick(game.choice); else game.pick(game.choice)
@@ -991,7 +1197,7 @@ const REASONS = {
 function outcome(m) {
   const { winner, kind } = m.result
   if (kind === 'aborted') return ['Партия не закончена', REASONS[kind]]
-  const mine = game.kind === 'online' ? game.session.color : null
+  const mine = game.kind === 'local' ? null : game.color
   const title = !winner ? 'Ничья' : mine ? (winner === mine ? 'Победа' : 'Поражение') : winner === 'w' ? 'Победили белые' : 'Победили чёрные'
   let why = REASONS[kind]
   if (kind === 'resign' && winner !== mine) why = mine ? 'Вы сдались' : `${winner === 'w' ? 'Чёрные' : 'Белые'} сдались`
@@ -1014,7 +1220,7 @@ function notice() {
       if (claim) claim.hidden = !s.canClaim
     }
     ui.wait()
-    box.push(h('div', { class: 'card' }, text, game.problem() && h('p', { class: 'err' }, game.problem()), !m?.result && h('div', { class: 'row' }, claim, button('В меню', () => game.leave()))))
+    box.push(h('div', { class: 'card' }, text, game.problem() && h('p', { class: 'err' }, game.problem()), !m?.result && h('div', { class: 'row' }, claim, button('В меню', () => game.leave())), !m?.result && h('div', { class: 'row' }, checkNet())))
   } else if (game.power && s?.error) {
     box.push(h('div', { class: 'card' }, h('p', { class: 'err' }, game.problem()), h('div', { class: 'row' }, button('В меню', () => game.leave()))))
   } else if (s?.canClaim) {
@@ -1033,7 +1239,7 @@ function confirmButton(label, ask, run, opt = {}) {
     armed = b
     b.classList.add('armed')
     b.lastChild.textContent = ask
-    setTimeout(() => { if (armed === b) armed = null; b.classList.remove('armed'); b.lastChild.textContent = label }, 3000)
+    setTimeout(() => { if (armed === b) armed = null; b.classList.remove('armed'); b.lastChild.textContent = label }, 4000)
   }, opt)
   return b
 }
@@ -1043,7 +1249,7 @@ function actions() {
   let list
   if (m.result) {
     list = [
-      s ? s.connected && button('Реванш', () => s.offer('rematch'), { cls: 'main', disabled: !!s.offers.mine || !!s.offers.theirs }) : button('Ещё партия', () => game.restart(), { cls: 'main' }),
+      s ? s.connected && button('Реванш', () => s.offer('rematch'), { cls: 'main', disabled: !!s.offers.mine || !!s.offers.theirs }) : button(game.kind === 'bot' ? 'Реванш' : 'Ещё партия', () => game.restart(), { cls: 'main' }),
       game.power ? button('Скопировать запись', async () => { await copyText(M.toPgn(m, { w: game.nameOf('w'), b: game.nameOf('b') })); toast('Партия скопирована') }, { ic: 'copy' }) : button('Скопировать PGN', async () => { await copyText(M.toPgn(m, { w: game.nameOf('w'), b: game.nameOf('b') })); toast('Партия скопирована') }, { ic: 'copy' }),
       button('В меню', () => game.leave(), { ic: 'exit' })]
   } else if (s) {
@@ -1052,6 +1258,11 @@ function actions() {
       confirmButton('Сдаться', 'Точно?', () => s.resign(), { ic: 'flag', disabled: !s.connected }),
       button('Ничья', () => s.offer('draw'), { ic: 'half', disabled: off || m.moves.length < 2 }),
       button('Вернуть ход', () => s.offer('takeback'), { ic: 'undo', disabled: off || s.canTakeback() === null, title: undoTitle(m, s.canTakeback()) })]
+  } else if (game.kind === 'bot') {
+    list = [
+      button('Вернуть ход', undoBot, { ic: 'undo', disabled: flow.active || botUndo() === null, title: flow.active ? 'Сначала закончите или отмените умение' : undoTitle(m, botUndo()) }),
+      confirmButton('Сдаться', 'Точно?', () => { stopBot(); M.finish(m, C.other(game.color), 'resign', now()); beep('end'); game.persist(); refresh() }, { ic: 'flag' }),
+      button('В меню', () => game.leave(), { ic: 'exit' })]
   } else {
     list = [
       game.power ? button('Вернуть ход', undoLocal, { ic: 'undo', disabled: !!game.handing || flow.active || lastPlain(m) === null, title: flow.active ? 'Сначала закончите или отмените умение' : undoTitle(m, lastPlain(m)) }) : button('Вернуть ход', () => { M.truncate(m, m.moves.length - 1, now()); viewPly = null; if (game.turn) board.flip(M.turnOf(m) === 'b'); refresh() }, { ic: 'undo', disabled: !m.moves.length }),
@@ -1071,37 +1282,81 @@ async function copyText(t) {
 const toasts = h('div', { class: 'toasts', role: 'status' })
 document.body.append(toasts)
 // Сообщения встают поверх заголовка панели: там они не закрывают ни часы, ни имена, ни доску.
-function toast(text) {
-  const t = h('p', {}, text)
-  for (const old of toasts.children) if (old.textContent === text) old.remove()
-  toasts.append(t)
-  placeToasts()
-  setTimeout(() => t.remove(), 2600)
+// Видны до трёх, остальные ждут очереди. to — сторона, если сообщение личное. Нажатие закрывает.
+const readMs = text => Math.max(3000, 1000 + 70 * text.length)
+let queue = []
+function toast(text, to = null) {
+  const same = queue.find(t => t.text === text && t.to === to)
+  if (same) same.left = readMs(text)
+  else {
+    const t = { text, to, left: readMs(text) }
+    t.el = h('p', { tabindex: '0', title: 'Нажмите, чтобы закрыть', onclick: () => dropToasts(x => x === t) }, text)
+    queue.push(t)
+  }
+  showToasts()
 }
+function dropToasts(test) { queue = queue.filter(t => { if (test(t)) t.el.remove(); return !test(t) }); showToasts() }
+function showToasts() {
+  for (const t of queue.slice(0, 3)) if (!t.el.isConnected) toasts.append(t.el)
+  placeToasts()
+}
+// Время идёт, только пока сообщение можно прочитать: не под указателем, не под шторкой и не за открытым окном.
+let beat = now()
+setInterval(() => {
+  const d = Math.min(500, now() - beat)
+  beat = now()
+  if (!queue.length || shade || document.hidden || document.querySelector('dialog[open]') || toasts.matches(':hover, :focus-within')) return
+  for (const t of queue.slice(0, 3)) t.left -= d
+  if (queue.some(t => t.left <= 0)) dropToasts(t => t.left <= 0)
+}, 100)
 function placeToasts() {
-  const r = panel.getBoundingClientRect()
-  Object.assign(toasts.style, { left: r.left + 10 + 'px', top: Math.min(r.top + 10, innerHeight - 70) + 'px', width: Math.min(r.width - 20, 352) + 'px' })
+  // Миниатюру второй доски не закрываем: по ней переключают доски.
+  const r = panel.getBoundingClientRect(), left = phone.matches && innerHeight > innerWidth && app.classList.contains('split') ? 102 : 10
+  Object.assign(toasts.style, { left: r.left + left + 'px', top: Math.min(r.top + (phone.matches ? 0 : 10), innerHeight - 70) + 'px', width: Math.min(r.width - left - 10, 352) + 'px' })
 }
 addEventListener('resize', placeToasts)
 // Браузер шлёт события и тогда, когда под неподвижным указателем сменилась страница, поэтому сравниваем координаты.
 let mouse = ''
 addEventListener('pointerdown', e => { mouse = e.clientX + ' ' + e.clientY }, true)
+// Касание не наводит: описание умения открывает долгое нажатие, а закрывает касание в другом месте.
+let press = 0, pressed = false, pressAt = [0, 0]
+addEventListener('pointerdown', e => {
+  pressed = false
+  clearTimeout(press)
+  const slot = e.target.closest?.('.pw-slot')
+  for (const x of document.querySelectorAll('.pw-slot.show')) if (x !== slot) x.classList.remove('show')
+  if (e.pointerType === 'mouse') return
+  ui.power?.classList.remove('aimed')
+  if (!slot) return
+  const a = panel.getBoundingClientRect(), b = slot.getBoundingClientRect()
+  for (const [k, v] of [['l', a.left + 8], ['r', innerWidth - a.right + 8], ['b', innerHeight - b.top + 8]]) slot.style.setProperty('--tip-' + k, v + 'px')
+  pressAt = [e.clientX, e.clientY]
+  press = setTimeout(() => { pressed = true; slot.classList.add('show') }, 420)
+}, true)
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => clearTimeout(press), true)
+addEventListener('click', e => { if (pressed) { pressed = false; e.stopPropagation(); e.preventDefault() } }, true)
+addEventListener('contextmenu', e => { if (e.target.closest?.('.pw')) e.preventDefault() })
 addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') { if (Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 10) clearTimeout(press); return }
   const at = e.clientX + ' ' + e.clientY
   if (at !== mouse) { mouse = at; ui.power?.classList.add('aimed') }
 }, true)
 
 function openSettings() {
   const set = (k, v) => { prefs[k] = v; applyPrefs() }
+  const range = h('input', { type: 'range', class: 'range', min: '0', max: '100', step: '5', value: String(Math.round(prefs.volume * 100)), disabled: !prefs.sound, oninput: e => set('volume', e.target.value / 100), onchange: () => beep('move') })
   const dlg = h('dialog', { class: 'dlg', 'aria-labelledby': 'dlg-title', onclose: () => dlg.remove(), onclick: e => { if (e.target === dlg) dlg.close() } },
     h('div', { class: 'dlg-in' },
       h('header', { class: 'head' }, h('h1', { id: 'dlg-title' }, 'Настройки'), h('button', { class: 'round', type: 'button', 'aria-label': 'Закрыть', onclick: () => dlg.close() }, icon('close'))),
       h('fieldset', { class: 'choice themes' }, h('legend', {}, 'Доска'), h('div', { class: 'opts' }, Object.entries(THEMES).map(([k, v]) =>
         h('label', {}, h('input', { type: 'radio', name: 'theme', checked: prefs.theme === k, onchange: () => set('theme', k) }), h('span', {}, h('i', { class: 'sw', 'data-board': k }), v))))),
-      toggle('Звуки', prefs.sound, v => { set('sound', v); beep('move') }),
-      toggle('Спокойные эффекты', prefs.calm, v => set('calm', v)),
+      choice('Эффекты', FX, prefs.fx, k => set('fx', k)),
+      toggle('Звуки', prefs.sound, v => { set('sound', v); range.disabled = !v; beep('move') }),
+      h('label', { class: 'toggle' }, h('span', {}, 'Громкость'), range),
       toggle('Показывать возможные ходы', prefs.dots, v => set('dots', v)),
-      toggle('Координаты на доске', prefs.coords, v => set('coords', v))))
+      toggle('Координаты на доске', prefs.coords, v => set('coords', v)),
+      button('Проверка подключения', () => { dlg.close(); openNet() }, { cls: 'wide' }),
+      h('p', { class: 'hint' }, 'Лицензия GPL-3.0-or-later. Бот использует Stockfish (GPLv3).')))
   document.body.append(dlg)
   dlg.showModal()
 }
@@ -1124,7 +1379,31 @@ addEventListener('keydown', e => {
   flow.back()
   touch()
 }, true)
-addEventListener('beforeunload', () => { if (game?.power) game.persist(); else if (game?.session?.match && !game.match().result) store.set('session', { ...store.get('session', {}), ...game.session.save() }) })
+// Кнопка «Назад» телефона: закрыть окно, отменить выбор, выйти в меню. false — закрывать нечего, приложение можно свернуть.
+export function back() {
+  finishShow()
+  const dlg = [...document.querySelectorAll('dialog[open]')].at(-1), tip = document.querySelector('.pw-slot.show')
+  if (dlg) { dlg.close(); return true }
+  if (tip) { tip.classList.remove('show'); return true }
+  const up = [board, boardB].find(b => b.over.classList.contains('on'))
+  if (up) { up.closePromotion(); return true }
+  if (game?.screen === 'game' || shade) {
+    const m = game.match()
+    if (!shade && game.power && flow.active && viewPly === null) { flow.clear(); touch(); return true }
+    if (m?.result) { game.leave(); return true }
+    const own = game, lost = game.kind === 'local' && !game.power
+    ask(lost ? 'Бросить партию?' : 'Выйти в меню?', [['go', 'Выйти в меню'], ['stay', 'Остаться']]).then(v => { if (v === 'go' && game === own) own.leave() })
+    return true
+  }
+  const out = panel.querySelector('.head [aria-label="Назад"]')
+  out?.click()
+  return !!out
+}
+window.__onBack = back
+if (window.Capacitor?.isNativePlatform?.()) App.addListener('backButton', () => { if (!back()) App.minimizeApp() })
+
+addEventListener('beforeunload', () => { if (game?.power || game?.kind === 'bot') game.persist(); else if (game?.session?.match && !game.match().result) store.set('session', { ...store.get('session', {}), ...game.session.save() }) })
 
 applyPrefs()
+setTurn(prefs.turn)
 home()

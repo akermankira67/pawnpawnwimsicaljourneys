@@ -9,7 +9,7 @@ import { Session, randomSet } from '../src/net/session.js'
 const copy = x => JSON.parse(JSON.stringify(x))
 
 // Стол из двух сессий. log хранит всё, что ушло в канал: { from, m }.
-function table({ tc = null, hostColor = 'w', sets = null, mode = 'power', picks } = {}) {
+function table({ tc = null, hostColor = 'w', sets = null, mode = 'power', picks, scenes, sceneTime } = {}) {
   const w = { t: 0, log: [] }
   let queue = []
   const mk = i => ({ send: m => { m = copy(m); w.log.push({ from: i, m }); queue.push([1 - i, m]) } })
@@ -21,13 +21,14 @@ function table({ tc = null, hostColor = 'w', sets = null, mode = 'power', picks 
   w.drop = () => { queue = [] }
   w.link = up => { if (!up) queue = []; T[0].onStatus(up); T[1].onStatus(up); if (up) w.flush() }
   w.inject = (to, m) => { T[to].onMessage(m); w.flush() }
-  w.host = new Session({ role: 'host', transport: T[0], name: 'Аня', mode, picks, tc, hostColor, now })
-  w.guest = new Session({ role: 'guest', transport: T[1], name: 'Боря', now })
-  w.revive = (side, saved) => { w[side] = new Session({ role: side, transport: T[side === 'host' ? 0 : 1], name: 'Снова', now, saved: copy(saved) }) }
+  w.host = new Session({ role: 'host', transport: T[0], name: 'Аня', mode, picks, scenes, sceneTime, tc, hostColor, now })
+  w.guest = new Session({ role: 'guest', transport: T[1], name: 'Боря', sceneTime, now })
+  w.revive = (side, saved) => { w[side] = new Session({ role: side, transport: T[side === 'host' ? 0 : 1], name: 'Снова', sceneTime, now, saved: copy(saved) }) }
   w.side = c => (w.host.color === c ? w.host : w.guest)
   w.move = act => {
     w.t += 1000
     const s = w.host.myTurn ? w.host : w.guest
+    w.t += s.sceneLeft
     assert.ok(s.move(act), JSON.stringify(act))
     return s
   }
@@ -41,6 +42,7 @@ function table({ tc = null, hostColor = 'w', sets = null, mode = 'power', picks 
     assert.equal(M.turnOf(a.match), M.turnOf(b.match))
     assert.deepEqual(a.match.result, b.match.result)
     assert.deepEqual(a.score, b.score)
+    assert.deepEqual(a.match.moves.map(m => m.grace), b.match.moves.map(m => m.grace))
   }
   if (sets) { w.link(true); w.pick(...sets) }
   return w
@@ -313,6 +315,74 @@ test('случайный набор выпадает равновероятно'
   for (let i = 0; i < 8000; i++) seen[randomSet()]++
   for (const [k, n] of Object.entries(seen)) assert.ok(Math.abs(n - 1000) <= 120, k + ' ' + n)
   assert.equal(Object.values(seen).reduce((a, b) => a + b), 8000)
+})
+
+// Самая придирчивая длительность: зависит от всего, что передано. Любое различие сторон станет расхождением.
+const sorted = x => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sorted(x[k])])) : x)
+const strict = x => parseInt(sha256(JSON.stringify(sorted(copy(x)))).slice(0, 6), 16) % 8001
+const PAUSE = { scenes: 'pause', sceneTime: strict, tc: { base: 600, inc: 1 } }
+
+test('пауза на сцену: часы стоят ровно grace у обеих сторон, ходить рано нельзя', () => {
+  for (const mode of ['classic', 'power']) {
+    const w = table({ mode, scenes: 'pause', sceneTime: ({ rec }) => (rec.captured ? 2400 : 0), tc: { base: 60, inc: 0 } }), seen = []
+    w.guest.on(type => type === 'peer' && seen.push(w.guest.scenes))
+    w.link(true); assert.deepEqual(seen, ['pause'])
+    if (mode === 'power') w.pick('shift', 'gates')
+    w.play('e2e4', 'd7d5'); w.move('e4d5'); w.flush()
+    const t = w.t
+    for (const s of [w.host, w.guest]) {
+      const left = at => M.remaining(s.match, 'b', t + at)
+      assert.equal(s.match.moves.at(-1).grace, 2400); assert.equal(s.sceneLeft, 2400)
+      assert.equal(left(2400), 60000); assert.equal(left(2401), 59999); assert.equal(left(3400), 59000)
+      assert.equal(M.remaining(s.match, 'w', t + 9000), s.match.clocks.w)
+    }
+    w.t += 2399; assert.equal(w.guest.move('d8d5'), false)
+    w.t += 1; assert.equal(w.guest.move('d8d5'), true); w.flush(); w.same(); assert.equal(w.host.match.clocks.b, 60000)
+    w.t += 2400 + 60000; w.host.tick(); w.flush(); w.same(); assert.equal(w.host.match.result.kind, 'time')
+  }
+})
+test('пауза на сцену: обрыв, перезапуск и возврат хода', () => {
+  const w = table({ sets: ['shift', 'gates'], scenes: 'pause', sceneTime: () => 3000, tc: { base: 60, inc: 0 } })
+  w.play('e2e4', 'e7e5', 'g1f3'); w.t += 1000
+  w.link(false); w.t += 20000; assert.equal(w.guest.sceneLeft, 2000, 'сцена ждёт связи'); w.link(true); w.same()
+  assert.equal(w.guest.sceneLeft, 2000); assert.equal(M.remaining(w.host.match, 'b', w.t + 2500), 59500)
+  for (const side of ['host', 'guest']) { const saved = w[side].save(); w.link(false); w.t += 5000; w.revive(side, saved); assert.equal(w[side].scenes, 'pause'); w.link(true); w.same(); assert.equal(w[side].sceneLeft, 2000) }
+  w.play('b8c6'); undo(w, w.guest)
+  assert.equal(w.guest.sceneLeft, 0); assert.equal(w.host.sceneLeft, 0); assert.equal(w.host.match.moves.length, 3)
+  w.play('g8f6'); w.host.resign(); w.flush(); w.guest.offer('rematch'); w.flush(); w.host.accept(); w.flush()
+  w.pick('gates', 'shift'); w.same()
+  for (const s of [w.host, w.guest]) { assert.equal(s.scenes, 'pause'); assert.equal(s.match.scenes, 'pause'); assert.equal(s.sceneLeft, 0) }
+  w.play('e2e4'); assert.equal(w.guest.sceneLeft, 3000)
+})
+test('пауза на сцену: длительность одинакова, несмотря на тайные наборы, мины и мат', () => {
+  for (const hostColor of ['w', 'b']) {
+    const m = table({ ...PAUSE, hostColor, sets: ['charge', 'shift'] }); m.play(...WHITE_MINE, 'd5e4', 'g1f3'); m.link(false); m.link(true); m.same()
+    const b = table({ ...PAUSE, hostColor, sets: ['shift', 'charge'] }); b.play(...BLACK_MINE); b.move('e4d5'); b.step(); b.drop(); b.link(false); b.link(true); b.same()
+    const f = table({ ...PAUSE, hostColor, sets: ['foresight', 'shift'] }); f.play(...LOSSES, { p: 2, k: ['b1c3', 'd2d4'] }, { r: 'g8f6' }, { c: 1 }, 'b1c3')
+    const x = table({ ...PAUSE, hostColor, sets: ['shift', 'gravity'] }); x.play('f2f3', 'e7e5', 'g2g4', 'd8h4'); x.link(false); x.link(true); x.same()
+    assert.equal(x.host.match.result.kind, 'checkmate')
+    for (const w of [m, b, f, x]) for (const s of [w.host, w.guest]) assert.equal(s.error, null)
+  }
+})
+test('чужой grace сверяется: подмена в ходе, ответе о мине и снимке отвергается', () => {
+  const w = table({ sets: ['charge', 'shift'], scenes: 'pause', sceneTime: () => 500 }); w.play('e2e4')
+  for (const grace of [0, 499, 8000, -1, '500', null, undefined, {}]) {
+    w.host.error = null; w.inject(0, { t: 'move', no: 1, n: 1, act: { m: 'e7e5' }, grace })
+    assert.equal(w.host.error, 'state'); assert.equal(w.host.match.moves.length, 1)
+  }
+  w.play('e7e5')
+  const state = copy(w.host.pack()), before = w.guest.match
+  for (const spoil of [s => { s.graces[0] = 501 }, s => { s.graces.pop() }, s => { delete s.graces }, s => { s.graces = '55' }, s => { s.held = 501 }, s => { s.held = -1 }, s => { s.scenes = 'skip' }, s => { delete s.scenes; delete s.graces; delete s.held }]) {
+    const bad = copy(state); spoil(bad.snap); w.guest.error = null
+    w.inject(1, { t: 'sync', state: bad }); assert.equal(w.guest.error, 'state', String(spoil)); assert.equal(w.guest.match, before)
+  }
+  w.guest.error = null; w.inject(1, { t: 'sync', state: { ...state, scenes: 'skip' } }); assert.equal(w.guest.error, 'state')
+
+  const mine = table({ sets: ['charge', 'shift'], scenes: 'pause', sceneTime: () => 500 }); mine.play(...WHITE_MINE)
+  mine.move('d5e4'); mine.step(); const reply = mine.queue()[0][1]; mine.drop()
+  mine.inject(1, { ...reply, grace: 501 }); assert.equal(mine.guest.error, 'state'); assert.equal(mine.guest.match.moves.length, 7)
+
+  const old = table({ scenes: 'pause' }); old.host.status(true); old.inject(0, { t: 'hello', v: 3, role: 'guest', name: 'x', state: null }); assert.equal(old.host.error, 'version')
 })
 
 // Белые теряют ферзя, коня и пешку: 13 очков открывают звезду.

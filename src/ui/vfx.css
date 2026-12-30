@@ -6,9 +6,9 @@
 /* Карточка набора соперника: поверх неё, вне панели. */
 .vfx-card { position: fixed; z-index: 10; pointer-events: none; }
 .vfx-card svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-/* Табличка с причиной в спокойном режиме. */
-.vfx-note { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
-.vfx-note svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Табличка после сцены: неподвижна, ввод не ловит. */
+.vfx-note { position: absolute; left: 0; top: 0; z-index: 7; pointer-events: none; display: grid; gap: 3px; box-sizing: border-box; width: max-content; max-width: min(94%, 340px); padding: 6px 11px; border: 2px solid #2c2347; border-radius: 5px; background: #f6f3e8d4; color: #17111f; font-size: 15px; font-weight: 600; line-height: 1.25; text-align: center; text-wrap: balance; }
+.vfx-note-thin { background: #f6f3e8a6; border-color: #2c2347b0; text-shadow: 0 0 3px #f6f3e8, 0 0 1px #f6f3e8; }
 .vfx-co .cell { background: none; box-shadow: none; }
 .vfx-co .cell::after, .vfx-co .cell:not(.check)::before { display: none; }
 .vs-t { font-family: 'Unbounded', 'Golos Text', sans-serif; font-weight: 500; }
@@ -25,3 +25,6 @@
 .vs-wire .ol, .vs-wire .ln { stroke: #55e6dc; stroke-width: 5; opacity: 1; paint-order: stroke; }
 .vs-wire .cut { stroke: #55e6dc; stroke-width: 3; }
 .vs-wire .bd { stroke: #17474a; stroke-width: 10; }
+.vs-cobalt { --bd: #3769ED; --sh: #2348b0; --lt: #9fb8ff; --ol: #0e1a40; --cut: #0e1a40; }
+.vs-azure { --bd: #198BD8; --sh: #0f5f99; --lt: #9fd6ff; --ol: #0b1c30; --cut: #0b1c30; }
+.vs-lime { --bd: #B7ED42; --sh: #86b81f; --lt: #e6ffb0; --ol: #262333; --cut: #262333; }

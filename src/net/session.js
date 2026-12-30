@@ -2,6 +2,7 @@
 // Создатель партии (host) хранит эталон: при расхождении он присылает снимок, гость проверяет его по правилам.
 // Режим power: перед партией выбор наборов (фаза draft). Стороны меняются только хешами, партия идёт со скрытыми наборами.
 // Набор раскрывается с первым умением, при нехватке материала и в конце партии; раскрытие сверяется с хешем.
+// При scenes: 'pause' часы стоят, пока идёт сцена хода. Её длительность (grace) обе стороны считают сами и сверяют.
 // Клетка скрытой мины не покидает компьютер владельца: соперник знает лишь хеш и спрашивает об исходе взятия.
 import * as M from '../core/match.js'
 import { other } from '../core/chess.js'
@@ -27,8 +28,8 @@ const commit = (s, text) => sha256(s + ':' + text)
 const onBoard = r => ['checkmate', 'stalemate', 'repetition', 'fifty', 'material'].includes(r?.kind)
 
 export class Session {
-  constructor({ role, transport, name, mode = 'classic', picks = 'choose', tc = null, hostColor = 'random', saved = null, now = () => performance.now(), random = Math.random }) {
-    Object.assign(this, { role, transport, now, random, mode, picks: cleanPicks(picks), tc, wish: hostColor, name: cleanName(name) })
+  constructor({ role, transport, name, mode = 'classic', picks = 'choose', scenes = 'skip', sceneTime = () => 0, tc = null, hostColor = 'random', saved = null, now = () => performance.now(), random = Math.random }) {
+    Object.assign(this, { role, transport, now, random, mode, picks: cleanPicks(picks), scenes: M.cleanScenes(scenes), sceneTime, tc, wish: hostColor, name: cleanName(name) })
     this.listeners = new Set()
     this.match = null
     this.phase = null // null до знакомства, 'draft' во время выбора наборов, 'play' в партии
@@ -58,6 +59,9 @@ export class Session {
   emit(type, data) { for (const fn of this.listeners) fn(type, data) }
 
   get color() { return this.hostColor && (this.role === 'host' ? this.hostColor : other(this.hostColor)) }
+  // Сколько мс ещё идёт сцена последнего хода. Пока больше нуля, move() возвращает false.
+  get sceneLeft() { return this.match && !this.match.result ? M.sceneLeft(this.match, this.now()) : 0 }
+  graceField(done) { return this.scenes === 'pause' ? { grace: done.grace } : {} }
   get waiting() { return !!this.pending }
   get myTurn() { return !!this.match && !this.match.result && !this.pending && M.turnOf(this.match) === this.color }
   get canClaim() {
@@ -70,26 +74,26 @@ export class Session {
   // Для своего диска: здесь есть секреты. Сопернику уходит только pack().
   save() {
     if (!this.phase) return null
-    const base = { mode: this.mode, phase: this.phase, matchNo: this.matchNo, hostColor: this.hostColor, score: { ...this.score }, peerName: this.peer?.name ?? 'Соперник' }
+    const base = { mode: this.mode, phase: this.phase, matchNo: this.matchNo, hostColor: this.hostColor, score: { ...this.score }, scenes: this.scenes, peerName: this.peer?.name ?? 'Соперник' }
     if (this.mode === 'power') Object.assign(base, { picks: this.picks, draft: structuredClone(this.draft), secrets: structuredClone(this.secrets) })
     return this.match ? { snap: M.snapshot(this.match, this.now()), ...base } : { tc: this.tc, ...base }
   }
   load(saved) {
     const mode = saved.mode === 'power' ? 'power' : 'classic', secrets = isObj(saved.secrets) ? saved.secrets : {}
-    const base = { mode, picks: cleanPicks(saved.picks), secrets, draft: saved.draft ?? null, matchNo: saved.matchNo, hostColor: saved.hostColor, score: saved.score, peer: { name: cleanName(saved.peerName) }, lostAt: this.now() }
+    const base = { mode, picks: cleanPicks(saved.picks), scenes: M.cleanScenes(saved.scenes), secrets, draft: saved.draft ?? null, matchNo: saved.matchNo, hostColor: saved.hostColor, score: saved.score, peer: { name: cleanName(saved.peerName) }, lostAt: this.now() }
     if (mode === 'power' && saved.phase === 'draft') {
       if (saved.draft && M.validTc(saved.tc)) Object.assign(this, base, { phase: 'draft', tc: saved.tc })
       return
     }
     const c = this.role === 'host' ? saved.hostColor : other(saved.hostColor), own = saved.draft?.mine
-    const match = M.restore(saved.snap, this.now(), secrets, { known: own ? { [c]: own.set } : {} })
-    if (!match || (match.power && (!own || match.power.hash?.[c] !== own.h)) || !!match.power !== (mode === 'power')) return
+    const match = M.restore(saved.snap, this.now(), secrets, { known: own ? { [c]: own.set } : {}, grace: this.sceneTime, renew: true })
+    if (!match || match.scenes !== base.scenes || (match.power && (!own || match.power.hash?.[c] !== own.h)) || !!match.power !== (mode === 'power')) return
     Object.assign(this, base, { phase: 'play', match, tc: saved.snap.tc, countedNo: saved.snap.result ? saved.matchNo : 0, counted: saved.snap.result ?? null, seen: { ...match.power?.open } })
   }
   send(t, data = {}) { if (this.connected) this.transport.send({ t, n: this.match?.moves.length ?? 0, no: this.matchNo, ...data }) }
   pack() {
     if (!this.phase) return null
-    const base = { mode: this.mode, phase: this.phase, matchNo: this.matchNo, hostColor: this.hostColor, score: this.score, ...(this.mode === 'power' && { picks: this.picks }) }
+    const base = { mode: this.mode, phase: this.phase, matchNo: this.matchNo, hostColor: this.hostColor, score: this.score, scenes: this.scenes, ...(this.mode === 'power' && { picks: this.picks }) }
     const { mine, theirs } = this.draft ?? {}
     if (this.phase === 'draft') return { ...base, tc: this.tc, draft: { mine: mine?.h ?? null, theirs: theirs?.h ?? null } }
     if (this.pending) base.pending = { act: M.publicAct(this.pending.act), clock: this.pending.clock }
@@ -106,7 +110,7 @@ export class Session {
     if (up) {
       this.lostAt = null
       this.left = false
-      this.send('hello', { v: PROTOCOL, role: this.role, name: this.name, state: this.pack(), ...(this.role === 'host' && { params: { mode: this.mode, tc: this.tc, picks: this.picks } }) })
+      this.send('hello', { v: PROTOCOL, role: this.role, name: this.name, scenes: true, state: this.pack(), ...(this.role === 'host' && { params: { mode: this.mode, tc: this.tc, picks: this.picks, scenes: this.scenes } }) })
     } else {
       this.lostAt = this.now()
       this.offers = { mine: null, theirs: null }
@@ -133,7 +137,10 @@ export class Session {
     const foe = other(this.color), now = this.now()
     switch (m.t) {
       case 'move': {
-        if (this.match.result || M.turnOf(this.match) !== foe || !this.playFoe(this.match.power ? m.act : m.uci, m.clock, m.wait === true)) return this.repair()
+        if (this.match.result || M.turnOf(this.match) !== foe) return this.repair()
+        const wait = m.wait === true, done = this.playFoe(this.match.power ? m.act : m.uci, m.clock, wait, wait ? undefined : m.grace ?? null)
+        if (!done) return this.repair()
+        if (done.clash) return this.fail('state')
         this.offers = { mine: null, theirs: null }
         return this.changed('move')
       }
@@ -156,11 +163,13 @@ export class Session {
   hello(m) {
     if (m.v !== PROTOCOL) return this.fail('version')
     if (m.role === this.role) return this.fail('role')
+    // Прежние версии не умеют ставить часы на паузу во время сцен.
+    if (this.scenes === 'pause' && this.role === 'host' && m.scenes !== true) return this.fail('version')
     this.peer = { name: cleanName(m.name) }
     if (this.role === 'guest') {
       // Условия создателя видны гостю ещё до начала; решает всё равно эталон.
       const p = m.params
-      if (!this.phase && isObj(p) && M.validTc(p.tc)) Object.assign(this, { mode: p.mode === 'power' ? 'power' : 'classic', tc: p.tc, picks: cleanPicks(p.picks) })
+      if (!this.phase && isObj(p) && M.validTc(p.tc)) Object.assign(this, { mode: p.mode === 'power' ? 'power' : 'classic', tc: p.tc, picks: cleanPicks(p.picks), scenes: M.cleanScenes(p.scenes) })
       // Повторное приветствие: обрыв заметил только создатель партии, просим эталон заново.
       if (this.greeted) this.send('resync')
       this.greeted = true
@@ -181,12 +190,12 @@ export class Session {
   reconcile(state) {
     if (state.matchNo !== this.matchNo || this.match.result?.kind === 'checkmate') return
     const theirs = this.read(state.snap, this.color)
-    if (!theirs || !this.sameSets(theirs.power)) return
+    if (!theirs || theirs.scenes !== this.scenes || !this.sameSets(theirs.power)) return
     const mine = this.match, guest = other(this.hostColor)
     const same = mine.moves.every((x, i) => theirs.moves[i] && M.actKey(theirs.moves[i]) === M.actKey(x))
     // Гость ответил про мину, но ответ пропал при обрыве: берём исход из его записи.
     const p = this.pending, answer = same && p && !mine.result && theirs.moves[mine.moves.length]
-    if (answer && M.actKey(answer) === M.actKey(p) && this.finishPending(answer.act)) {
+    if (answer && M.actKey(answer) === M.actKey(p) && this.finishPending({ ...answer.act, grace: answer.grace })?.act) {
       const c = theirs.clocks?.[guest]
       if (mine.clocks && Number.isFinite(c)) mine.clocks[guest] = Math.min(mine.clocks[guest], c)
       if (p.resign) this.resign()
@@ -212,7 +221,7 @@ export class Session {
   // Чужой снимок: свои мины и свой набор подставляем сами.
   read(snap, color) {
     const mine = this.draft?.mine
-    return M.restore(snap, this.now(), this.secrets, { sealed: true, known: mine ? { [color]: mine.set } : {} })
+    return M.restore(snap, this.now(), this.secrets, { sealed: true, known: mine ? { [color]: mine.set } : {}, grace: this.sceneTime })
   }
   sameSets(power) {
     const own = this.match?.power?.hash
@@ -229,7 +238,9 @@ export class Session {
     // Настройку наборов задаёт создатель один раз, реванш её сохраняет.
     const picks = mode === 'power' ? state.picks : 'choose'
     if (!['choose', 'random'].includes(picks) || (known && picks !== this.picks)) return false
-    const base = { mode, picks, matchNo, hostColor, score: { host: score.host, guest: score.guest } }
+    const scenes = state.scenes ?? 'skip'
+    if (!['skip', 'pause'].includes(scenes) || (known && scenes !== this.scenes)) return false
+    const base = { mode, picks, scenes, matchNo, hostColor, score: { host: score.host, guest: score.guest } }
     return state.phase === 'draft' ? this.takeDraft(state, base) : this.takeMatch(state, base)
   }
   takeMatch(state, base) {
@@ -243,7 +254,7 @@ export class Session {
       draft = { mine, theirs: theirs ?? { h: hash[foe] } }
     }
     const match = this.read(state.snap, color)
-    if (!match || !!match.power !== power) return false
+    if (!match || match.scenes !== base.scenes || !!match.power !== power) return false
     const { result } = state.snap
     Object.assign(this, base, { phase: 'play', draft, pending: null, match, tc: match.tc, countedNo: result ? base.matchNo : 0, counted: result ? { winner: result.winner, kind: result.kind } : null })
     return true
@@ -339,7 +350,7 @@ export class Session {
       this.sendSync(true)
       return this.changed('draft', dealt)
     }
-    this.begin(M.createMatch(this.tc))
+    this.begin(M.createMatch(this.tc, null, { scenes: this.scenes }))
   }
   begin(match) {
     this.phase = 'play'
@@ -387,7 +398,7 @@ export class Session {
     const { mine, theirs } = this.draft
     if (this.phase !== 'draft' || !mine || !theirs || this.role !== 'host' || !this.connected) return
     const c = this.color, foe = other(c)
-    this.begin(M.createMatch(this.tc, { sets: { [c]: mine.set, [foe]: null }, hash: { [c]: mine.h, [foe]: theirs.h } }))
+    this.begin(M.createMatch(this.tc, { sets: { [c]: mine.set, [foe]: null }, hash: { [c]: mine.h, [foe]: theirs.h } }, { scenes: this.scenes }))
   }
   // Гость вернулся, когда у создателя ещё идёт выбор.
   meetDraft(state) {
@@ -412,6 +423,7 @@ export class Session {
   move(input, again = false) {
     if (!this.connected || !this.myTurn) return false
     const m = this.match, n = m.moves.length
+    if (!again && this.sceneLeft > 0) return false
     let act = input
     if (m.power) {
       act = M.cleanAct(input)
@@ -423,7 +435,7 @@ export class Session {
       if (M.isMine(m, act) && !(act.h && act.s)) act = this.hideMine(act)
       if (!act) return false
     }
-    const done = M.play(m, act, this.now())
+    const done = M.play(m, act, this.now(), null, { grace: this.sceneTime })
     if (!done) return false
     if (act.h && act.s) this.secrets[act.h] = { sq: act.k[0], s: act.s, c: this.color }
     this.offers = { mine: null, theirs: null }
@@ -436,7 +448,7 @@ export class Session {
       this.emit('change')
       return true
     }
-    this.send('move', { n, ...(m.power ? { act: M.publicAct(done.act) } : { uci: act }), clock: m.clocks?.[this.color] ?? null })
+    this.send('move', { n, ...(m.power ? { act: M.publicAct(done.act) } : { uci: act }), clock: m.clocks?.[this.color] ?? null, ...this.graceField(done) })
     this.changed('move')
     return true
   }
@@ -447,32 +459,36 @@ export class Session {
     return { ...act, s, h: commit(s, id) }
   }
   // Ход соперника. Если он взял бывшую пешку при нашей мине, отвечаем, сработала ли она.
-  playFoe(raw, clock, wait = false) {
-    const m = this.match, n = m.moves.length
-    if (!m.power) return M.play(m, raw, this.now(), clock)
+  // expect — grace из сообщения; { clash: true } — он не совпал с нашим расчётом.
+  playFoe(raw, clock, wait = false, expect) {
+    const m = this.match, n = m.moves.length, opts = { grace: this.sceneTime, ...(this.scenes === 'pause' && expect !== undefined && { expect }) }
+    if (!m.power) return M.play(m, raw, this.now(), clock, opts)
     const act = M.cleanAct(raw)
     // Исход взятия решает владелец мины, поэтому чужие x, v и открытая мина не принимаются.
     if (!act || act.x !== undefined || act.s || (M.isMine(m, act) && !M.isSealed(act))) return null
-    let done = M.play(m, act, this.now(), clock)
+    let done = M.play(m, act, this.now(), clock, opts)
     // Своя мина без сохранённой клетки уже не может сработать.
-    if (done?.need) done = M.play(m, { ...act, x: 0 }, this.now(), clock)
+    if (done?.need) done = M.play(m, { ...act, x: 0 }, this.now(), clock, opts)
     if (!done || done.need) return null
+    if (done.clash) return done
     if (wait || done.act.x !== undefined) {
       done.act = { ...done.act, x: done.act.x ?? 0 }
-      this.send('mine', { n, x: done.act.x, v: done.act.v ?? null })
+      this.send('mine', { n, x: done.act.x, v: done.act.v ?? null, ...this.graceField(done) })
     }
     return done
   }
-  finishPending({ x, v }) {
+  finishPending({ x, v, grace }) {
     const p = this.pending
     this.pending = null
     if (x !== 0 && x !== 1) return null
-    const done = M.play(this.match, { ...p.act, x, ...(x === 1 && { v }) }, this.now(), p.clock)
+    const done = M.play(this.match, { ...p.act, x, ...(x === 1 && { v }) }, this.now(), p.clock, { grace: this.sceneTime, ...(this.scenes === 'pause' && { expect: grace ?? null }) })
     return done && !done.need ? done : null
   }
   answered(m) {
     const p = this.pending
-    if (!p || !this.finishPending(m)) return this.repair()
+    const done = p && this.finishPending(m)
+    if (!done) return this.repair()
+    if (done.clash) return this.fail('state')
     this.offers = { mine: null, theirs: null }
     this.changed('move')
     if (p.resign) this.resign()

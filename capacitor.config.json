@@ -1,0 +1,12 @@
+{
+  "appId": "pawnpawn.whimsical.journeys",
+  "appName": "PawnPawn Whimsical Journeys",
+  "webDir": "dist",
+  "backgroundColor": "#131824",
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css"
+    }
+  }
+}

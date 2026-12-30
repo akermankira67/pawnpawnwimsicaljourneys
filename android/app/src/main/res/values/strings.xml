@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PawnPawn Whimsical Journeys</string>
+    <string name="title_activity_main">PawnPawn Whimsical Journeys</string>
+    <string name="package_name">pawnpawn.whimsical.journeys</string>
+    <string name="custom_url_scheme">pawnpawn.whimsical.journeys</string>
+</resources>

@@ -1,5 +1,5 @@
-// Режим «С наборами»: два браузера через локальный ретранслятор и игра за одним экраном.
-// node test/e2e-powers.mjs [randomNet|randomLocal|dice|net|random|local|fork|side|sideMate|star|gates] [--shots папка]
+// Режим «С умениями»: два браузера через локальный ретранслятор и игра за одним экраном.
+// node test/e2e-powers.mjs [randomNet|randomLocal|dice|net|random|local|fork|side|sideSkip|sideMate|star|gates|bot|pause|mobile|drop] [--shots папка]
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
@@ -82,7 +82,7 @@ const choose = async (p, key, name) => { await p.locator(`[data-set=${key}]`).cl
 
 async function startLocal(p, white, black) {
   await p.getByRole('button', { name: /Вдвоём/ }).click()
-  await p.getByRole('radio', { name: 'С наборами' }).check()
+  await p.getByRole('radio', { name: 'С умениями' }).check()
   await btn(p, 'Начать').click()
   await ready(p); await choose(p, ...white)
   await ready(p); await choose(p, ...black)
@@ -102,7 +102,7 @@ async function play(p, line) {
 async function net() {
   const q = '?relay=' + relay.url, a = await open(q, 'Аня'), b = await open(q, 'Боря')
   await a.getByRole('button', { name: /Создать партию/ }).click()
-  await a.getByRole('radio', { name: 'С наборами' }).check()
+  await a.getByRole('radio', { name: 'С умениями' }).check()
   await a.getByRole('radio', { name: 'Белые' }).check()
   await btn(a, 'Создать и получить код').click()
   const id = await a.locator('[data-code]').getAttribute('data-code')
@@ -191,7 +191,7 @@ async function net() {
   await until(b, blown)
   for (const p of [a, b]) {
     await p.waitForFunction(() => document.querySelectorAll('.layer .piece').length === 30)
-    await p.getByText('Мина взорвалась').waitFor()
+    await p.locator('.events', { hasText: 'Мина взорвалась' }).waitFor()
   }
   assert.ok(await btn(b, 'Вернуть ход').isDisabled())
   // незавершённый выбор переживает перезагрузку
@@ -218,7 +218,7 @@ async function local() {
   // доска с показательной партией не задерживает клавишу Tab
   assert.deepEqual(await p.evaluate(() => { const b = document.querySelector('.board'); return [b.tabIndex, b.getAttribute('role')] }), [-1, 'img'])
   await p.getByRole('button', { name: /Вдвоём/ }).click()
-  await p.getByRole('radio', { name: 'С наборами' }).check()
+  await p.getByRole('radio', { name: 'С умениями' }).check()
   await shot(p, 'setup')
   await btn(p, 'Начать').click()
   await shot(p, 'curtain')
@@ -340,6 +340,50 @@ async function side() {
   clean(p)
 }
 
+// Перенос не выбран: причина закрытия доски B остаётся в панели, а не мелькает.
+async function sideSkip() {
+  const p = await open('?unlock=1')
+  // время показа меряем в самой странице, чтобы нагрузка на тест не мешала
+  await p.evaluate(() => {
+    const born = new Map()
+    window.lives = []
+    new MutationObserver(list => {
+      for (const x of list) {
+        if (!x.target.matches('.toasts')) continue
+        for (const n of x.addedNodes) born.set(n, performance.now())
+        for (const n of x.removedNodes) window.lives.push(performance.now() - born.get(n))
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true })
+  })
+  const why = p.locator('.events', { hasText: 'Доска B закрыта: перенос не выбран' })
+  await startLocal(p, ['parallel', 'Параллель'], ['pause', 'Пауза'])
+  await play(p, 'b1c3 e7e6 c3d5 e6d5')
+  await power(p, 'Боковая линия').click(); await move(p, 'c3b5', 1)
+  await btn(p, 'Подтвердить').click(); await ready(p); await boardsNow(p, 2)
+  // сообщение о раскрытии живёт не меньше трёх секунд и ждёт, пока на него наведён указатель
+  const note = p.locator('.toasts p', { hasText: 'раскрыли набор' })
+  await note.waitFor(); await note.hover()
+  await p.waitForTimeout(5000); assert.equal(await note.count(), 1, 'сообщение исчезло под указателем')
+  await p.mouse.move(5, 5); await note.waitFor({ state: 'detached' })
+  for (const x of ['a7a5 h7h6', 'h2h3 h2h3', 'h7h6 h6h5']) {
+    const [a, b] = x.split(' ')
+    await move(p, a); await move(p, b, 1); await btn(p, 'Подтвердить').click(); await ready(p)
+  }
+  await p.locator('.events', { hasText: 'Доска B доиграна: можно перенести фигуру' }).waitFor()
+  await shot(p, 'side-last')
+  await move(p, 'a2a3'); await ready(p)
+  await boardsNow(p, 1)
+  await p.waitForTimeout(5000)
+  assert.ok(await why.isVisible(), 'причина закрытия доски B пропала')
+  await shot(p, 'side-closed')
+  const lives = await p.evaluate(() => window.lives)
+  assert.ok(lives.length && lives.every(t => t >= 3000), `время показа сообщений: ${lives}`)
+  assert.match(await p.locator('.moves .now').getAttribute('title'), /перенос не выбран/)
+  await play(p, 'b7b6'); assert.ok(await why.isVisible(), 'владелец не увидел причину после шторки')
+  await play(p, 'b2b3'); assert.equal(await why.count(), 0)
+  clean(p)
+}
+
 // Мат на второй доске: игра предупреждает, но не запрещает.
 async function sideMate() {
   const p = await open('?unlock=1'), warn = p.getByText('Вторая доска сразу закроется: на ней мат или пат. Звезда будет потрачена')
@@ -352,6 +396,7 @@ async function sideMate() {
   await shot(p, 'side-mate')
   await btn(p, 'Подтвердить').click(); await ready(p); await count(p, 6)
   await boardsNow(p, 1)
+  await p.locator('.events', { hasText: 'Доска B сразу закрыта: на ней мат или пат' }).waitFor()
   clean(p)
 }
 
@@ -373,8 +418,8 @@ async function star() {
   assert.match(await p.locator('dialog').innerText(), /Звезда открыта\.[\s\S]*Потери для звезды: 0 из 13/)
   await btn(p, 'Закрыть').click()
   await btn(p, 'Настройки').click()
-  await p.getByRole('switch', { name: 'Спокойные эффекты' }).check()
-  assert.equal((await saved(p, 'prefs')).calm, true)
+  await p.getByRole('radio', { name: 'Спокойные' }).check()
+  assert.equal((await saved(p, 'prefs')).fx, 'calm')
   await btn(p, 'Закрыть').click()
   await power(p, 'Сборка').click(); await click(p, 'b2'); await click(p, 'g1')
   await btn(p, 'Подтвердить').click(); await ready(p); await count(p, 9)
@@ -413,7 +458,7 @@ async function random() {
   const ps = await Promise.all(['Вера', 'Глеб'].map(n => open('?relay=' + relay.url, n)))
   for (const p of ps) {
     await p.getByRole('button', { name: /Случайный соперник/ }).click()
-    await p.getByRole('radio', { name: 'С наборами' }).check()
+    await p.getByRole('radio', { name: 'С умениями' }).check()
     await btn(p, 'Искать соперника').click()
   }
   for (const p of ps) { await p.locator('.sp').waitFor({ timeout: 50000 }); clean(p) }
@@ -425,7 +470,7 @@ const mineOf = async p => (await p.getByText(/^Ваш набор: /).innerText()
 async function randomNet() {
   const q = '?relay=' + relay.url, a = await open(q, 'Аня'), b = await open(q, 'Боря')
   await a.getByRole('button', { name: /Создать партию/ }).click()
-  await a.getByRole('radio', { name: 'С наборами' }).check()
+  await a.getByRole('radio', { name: 'С умениями' }).check()
   await a.getByRole('radio', { name: 'Случайно' }).first().check()
   assert.equal((await saved(a, 'prefs')).picks, 'random')
   await shot(a, 'random-setup')
@@ -468,7 +513,7 @@ async function randomNet() {
 async function randomLocal() {
   const p = await open()
   await p.getByRole('button', { name: /Вдвоём/ }).click()
-  await p.getByRole('radio', { name: 'С наборами' }).check()
+  await p.getByRole('radio', { name: 'С умениями' }).check()
   await p.getByRole('radio', { name: 'Случайно' }).check()
   await btn(p, 'Начать').click(); await ready(p)
   const white = await mineOf(p)
@@ -501,7 +546,7 @@ async function dice() {
   await p.getByText('Сохранённая партия от прежней версии, начните новую').waitFor()
   assert.equal(await saved(p, 'session'), null)
   await p.getByRole('button', { name: /Вдвоём/ }).click()
-  await p.getByRole('radio', { name: 'С наборами' }).check()
+  await p.getByRole('radio', { name: 'С умениями' }).check()
   await btn(p, 'Начать').click(); await ready(p)
   assert.ok(await btn(p, 'Выберите набор').isDisabled())
   await p.locator('.dice').click()
@@ -513,7 +558,220 @@ async function dice() {
   clean(p)
 }
 
-const all = { randomNet, randomLocal, dice, net, random, local, fork, side, sideMate, star, gates }, only = args.find(a => a in all)
+// Партия с ботом: ответ, возврат хода, сохранение, сдача, реванш. Обычные правила и наборы.
+async function bot() {
+  const p = await open(), title = p.locator('.info .opening')
+  const start = async (mode, color) => {
+    await p.getByRole('button', { name: /Играть с ботом/ }).click()
+    await p.getByRole('radio', { name: mode }).check()
+    await p.getByRole('radio', { name: 'Лёгкий' }).check()
+    await p.getByRole('radio', { name: color }).check()
+    if (mode === 'С умениями') { await p.getByRole('radio', { name: 'На выбор' }).check(); await p.getByRole('radio', { name: 'Можно пропустить' }).check() }
+    await btn(p, 'Начать партию').click()
+  }
+  await start('Классика', 'Белые')
+  await move(p, 'e2e4'); await p.getByText('Бот думает…').waitFor(); await count(p, 2)
+  await btn(p, 'Вернуть ход').click(); await count(p, 0)
+  await move(p, 'd2d4'); await count(p, 2)
+  await btn(p, 'В меню').click()
+  await btn(p, 'Играть дальше').click(); await count(p, 2)
+  await btn(p, 'Сдаться').click(); await btn(p, 'Точно?').click()
+  await p.getByText('Вы сдались').waitFor()
+  await btn(p, 'Реванш').click(); await count(p, 1) // цвета поменялись, бот начинает сам
+  await btn(p, 'В меню').click(); await btn(p, 'Удалить').click(); await btn(p, 'Точно удалить?').click()
+  await start('С умениями', 'Чёрные')
+  await choose(p, 'pause', 'Пауза')
+  await count(p, 1)
+  assert.equal(await p.locator('.strip .sb.none').count(), 1, 'набор бота показан раньше времени')
+  await shot(p, 'bot')
+  for (const [n, uci] of [[1, 'a7a6'], [3, 'h7h6'], [5, 'b7b6']]) {
+    await title.getByText('Ваш ход').waitFor(); await calm(p)
+    await move(p, uci); await p.waitForFunction(n => document.querySelectorAll('.moves button').length >= n, n + 2)
+  }
+  clean(p)
+}
+
+// Эффекты ставят игру на паузу: сцену не пропустить, часы стоят, ходить нельзя.
+async function pause() {
+  const p = await open('?unlock=1'), clock = () => p.locator('.clock.on').textContent(), hold = p.locator('.clock[data-hold]')
+  await p.getByRole('button', { name: /Вдвоём/ }).click()
+  await p.getByRole('radio', { name: 'С умениями' }).check()
+  await p.getByRole('radio', { name: 'Ставят игру на паузу' }).check()
+  await btn(p, 'Начать').click()
+  await ready(p); await choose(p, 'parallel', 'Параллель')
+  await ready(p); await choose(p, 'pause', 'Пауза')
+  await ready(p)
+  await play(p, 'b1c3 e7e6 c3d5 e6d5')
+  await power(p, 'Боковая линия').click(); await move(p, 'c3b5', 1)
+  await btn(p, 'Подтвердить').click()
+  await p.waitForTimeout(300); assert.equal(await scenes(p) > 0, true); await calm(p)
+  assert.equal(await p.locator('.curtain').count(), 0, 'сцена пропущена нажатием')
+  await p.locator('.curtain').waitFor({ timeout: 15000 })
+  await p.locator('.curtain .btn').click(); await hold.waitFor()
+  assert.match(await hold.getAttribute('data-hold'), /^Пауза: эффект · \d,\d с$/)
+  const was = await clock(); await p.waitForTimeout(500)
+  if (shots) await p.screenshot({ path: path.join(shots, 'pause.png') })
+  await calm(p); await move(p, 'a7a6')
+  assert.ok(await scenes(p) > 0, 'сцена пропущена нажатием')
+  assert.ok(await power(p, 'Подготовка').getAttribute('aria-disabled'), 'умение доступно во время сцены')
+  assert.ok(await btn(p, 'Сдаться').isEnabled())
+  assert.equal(await clock(), was, 'часы идут во время сцены')
+  await hold.waitFor({ state: 'detached', timeout: 15000 })
+  assert.equal(await p.locator('.moves button').count(), 5)
+  await boardsNow(p, 2) // доски встают в итог с последним кадром сцены
+  await move(p, 'a7a6'); await move(p, 'h7h6', 1); await btn(p, 'Подтвердить').click()
+  await p.locator('.curtain').waitFor({ timeout: 15000 })
+  assert.equal(await p.locator('.moves button').count(), 6)
+  clean(p)
+}
+
+// Обрыв связи посреди сцены: сцена замирает и ждёт, связь вернулась — доигрывает; уход в меню её снимает.
+async function drop() {
+  const q = '?relay=' + relay.url, a = await open(q, 'Аня'), b = await open(q, 'Боря')
+  await a.getByRole('button', { name: /Создать партию/ }).click()
+  await a.getByRole('radio', { name: 'С умениями' }).check()
+  await a.getByRole('radio', { name: 'Белые' }).check()
+  await btn(a, 'Создать и получить код').click()
+  const id = await a.locator('[data-code]').getAttribute('data-code')
+  await b.getByRole('button', { name: /Войти по коду/ }).click()
+  await b.fill('#code', id)
+  await btn(b, 'Подключиться').click()
+  for (const p of [a, b]) await p.locator('.sp').waitFor({ timeout: 45000 })
+  await choose(a, 'charge', 'Заряд'); await choose(b, 'pause', 'Пауза')
+  for (const p of [a, b]) await closeSets(p)
+  let n = 0
+  const both = async () => { n++; await count(a, n); await count(b, n) }
+  for (const [p, uci] of [[a, 'e2e4'], [b, 'e7e5'], [a, 'g1f3'], [b, 'b8c6'], [a, 'a2a3'], [b, 'a7a6']]) { await move(p, uci); await both() }
+  await power(a, 'Мина').click(); await click(a, 'd2'); await move(a, 'd2d4')
+  await btn(a, 'Подтвердить').click(); await both()
+  await b.locator('.vfx').first().waitFor({ timeout: 4000 })
+  await a.reload()
+  await b.locator('.opening', { hasText: 'Нет связи' }).waitFor({ timeout: 30000 })
+  assert.ok(await scenes(b) > 0, 'сцена кончилась до обрыва: проверка ничего не покажет')
+  // Без паузы сцена кончилась бы за пару секунд; замороженная ждёт связи.
+  await b.waitForTimeout(4000)
+  assert.ok(await scenes(b) > 0, 'сцена не замерла при обрыве')
+  await btn(a, 'Вернуться').click()
+  await b.locator('.opening', { hasText: 'Нет связи' }).waitFor({ state: 'detached', timeout: 45000 })
+  await b.waitForFunction(() => !document.querySelector('.vfx'), null, { timeout: 15000 })
+  await b.locator('.events', { hasText: 'Мина' }).first().waitFor().catch(() => {})
+  // Второй обрыв без сцены и уход в меню: следующая сцена не стоит замороженной.
+  await move(b, 'h7h6'); n++; await count(b, n); await count(a, n)
+  await a.reload()
+  await b.locator('.opening', { hasText: 'Нет связи' }).waitFor({ timeout: 30000 })
+  await btn(b, 'В меню').click()
+  await b.getByText('Незаконченная партия:').waitFor()
+  await b.getByRole('button', { name: /Вдвоём/ }).click()
+  await b.getByRole('radio', { name: 'С умениями' }).check()
+  await btn(b, 'Начать').click()
+  await ready(b); await choose(b, 'charge', 'Заряд')
+  await ready(b); await choose(b, 'pause', 'Пауза')
+  await ready(b)
+  await play(b, 'e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
+  await power(b, 'Мина').click(); await click(b, 'd2'); await move(b, 'd2d4'); await btn(b, 'Подтвердить').click()
+  await b.locator('.curtain').waitFor({ timeout: 15000 }); await ready(b, false)
+  await b.locator('.vfx').first().waitFor({ timeout: 4000 })
+  await b.waitForFunction(() => !document.querySelector('.vfx'), null, { timeout: 8000 })
+  clean(b)
+}
+
+// Телефон: касания вместо мыши, портрет и альбом, две доски, описание по долгому нажатию, кнопка «Назад».
+async function mobile() {
+  for (const [tag, device] of [['pixel', 'Pixel 7'], ['iphone', 'iPhone 13'], ['small', null]]) {
+    const { defaultBrowserType, ...opt } = device ? pw.devices[device] : { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    const ctx = await browser.newContext(opt), p = watch(await ctx.newPage()), size = p.viewportSize()
+    await p.goto(url + '?unlock=1')
+    const look = async name => {
+      for (const [kind, view] of [['port', size], ['land', { width: size.height, height: size.width }]]) {
+        await p.setViewportSize(view)
+        await p.waitForTimeout(300)
+        const bad = await p.evaluate(() => {
+          const out = [], doc = document.scrollingElement
+          if (doc.scrollWidth > innerWidth + 1 || doc.scrollHeight > innerHeight + 1) out.push(`страница прокручивается: ${doc.scrollWidth}×${doc.scrollHeight}`)
+          const top = document.querySelector('dialog[open]') ?? document.querySelector('.curtain') ?? document
+          for (const e of top.querySelectorAll('button, .toggle, .opts label, input.code, .board')) {
+            const r = e.getBoundingClientRect()
+            if (!r.width) continue
+            if (!e.closest('.moves, .rb') && (r.left < -1 || r.right > innerWidth + 1)) out.push('за краем: ' + e.textContent.slice(0, 30))
+            if (!e.matches('.sb') && Math.min(r.width, r.height) < 43.5) out.push(`мало для пальца ${Math.round(r.width)}×${Math.round(r.height)}: ` + (e.ariaLabel ?? e.textContent).slice(0, 30))
+          }
+          const board = document.querySelector('.board:not(.split .board:not(.big))')?.getBoundingClientRect()
+          // С двумя досками на невысоком экране доска уступает место карточкам умений.
+          if (board?.width && Math.abs(board.width - Math.min(innerWidth, innerHeight)) > 17 && innerHeight > (document.querySelector('.split') ? 720 : 640)) out.push('доска не во всю ширину: ' + board.width)
+          // Две доски в портрете: карточки умений целиком над кнопками партии.
+          const bar = document.querySelector('.actions')?.getBoundingClientRect()
+          if (document.querySelector('.split') && innerHeight > innerWidth) for (const e of document.querySelectorAll('.pw-b')) {
+            const r = e.getBoundingClientRect()
+            if (r.width && (r.bottom > innerHeight + 1 || (bar?.height && r.bottom > bar.top + 1))) out.push('карточка умения обрезана: ' + e.textContent.slice(0, 20))
+          }
+          for (const s of ['.panel', '.power', '.info']) { const e = document.querySelector(s); if (e?.clientWidth && e.scrollWidth > e.clientWidth + 1) out.push(s + ' шире экрана') }
+          return out
+        })
+        if (shots) await p.screenshot({ path: path.join(shots, `m-${tag}-${name}-${kind}.png`) })
+        assert.deepEqual(bad, [], `${tag} ${name} ${kind}`)
+      }
+      await p.setViewportSize(size)
+      await p.waitForTimeout(200)
+    }
+    const big = () => p.evaluate(() => [...document.querySelectorAll('.board')].findIndex(e => !document.querySelector('.split') || e.classList.contains('big')))
+    const tap = async (uci, n) => { for (const sq of [uci.slice(0, 2), uci.slice(2, 4)]) await p.touchscreen.tap(...await spot(p, sq, n)) }
+    const pass = async () => { await p.locator('.curtain .btn').tap(); await p.locator('.curtain').waitFor({ state: 'detached' }); await p.touchscreen.tap(2, 2) }
+    const back = () => p.evaluate(() => window.__onBack())
+    await look('home')
+    assert.equal(await back(), false)
+    await p.getByRole('button', { name: /Войти по коду/ }).tap(); await look('join')
+    assert.equal(await back(), true); await p.getByRole('button', { name: /Вдвоём/ }).tap()
+    await p.getByRole('radio', { name: 'С умениями' }).tap(); await look('setup')
+    await btn(p, 'Начать').tap(); await look('curtain'); await pass()
+    await p.locator('[data-set=parallel]').tap(); await look('pick'); await btn(p, 'Выбрать «Параллель»').tap(); await pass()
+    await p.locator('[data-set=pause]').tap(); await btn(p, 'Выбрать «Пауза»').tap(); await pass()
+    await look('game')
+    for (const uci of ['b1c3', 'e7e6', 'c3d5', 'e6d5']) { await tap(uci); await pass() }
+    // долгое нажатие объясняет умение и не запускает его
+    const side = power(p, 'Боковая линия'), box = await side.boundingBox(), cdp = await ctx.newCDPSession(p)
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts })
+    await touch('touchStart', [{ x: box.x + 20, y: box.y + 20 }]); await p.waitForTimeout(600); await touch('touchEnd', [])
+    const tip = p.locator('.pw-slot.show .pw-tip')
+    await tip.waitFor(); await p.waitForTimeout(200)
+    assert.equal(await p.locator('.dr').count(), 0, 'долгое нажатие запустило умение')
+    const t = await tip.boundingBox()
+    assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.width <= size.width && t.y + t.height <= box.y, 'описание не помещается')
+    if (shots) await p.screenshot({ path: path.join(shots, `m-${tag}-tip.png`) })
+    assert.equal(await back(), true); assert.equal(await tip.count(), 0)
+    await side.tap(); await p.locator('.dr').waitFor(); await look('draft')
+    assert.equal(await back(), true); assert.equal(await p.locator('.dr').count(), 0)
+    await side.tap()
+    // выбор на второй доске: кнопка зовёт, но сама доска не меняется
+    const swap = p.locator('.swap-btn'), hint = p.locator('.swap-hint')
+    assert.equal(await big(), 0); await hint.getByText('Выбор на доске B').waitFor()
+    assert.match(await swap.getAttribute('class'), /call/); assert.equal(await swap.getAttribute('aria-label'), 'Доска B: показать крупно')
+    await swap.tap(); assert.equal(await big(), 1); assert.doesNotMatch(await swap.getAttribute('class'), /call/)
+    await tap('c3b5', 1); await btn(p, 'Подтвердить').tap(); await pass()
+    // меняет доски только кнопка, касанием или с клавиатуры; касание миниатюры ничего не делает
+    if (await big()) await swap.tap()
+    const note = await p.locator('.toasts p').first().boundingBox(), at = await swap.boundingBox()
+    assert.ok(note.y + note.height <= at.y + 1, 'сообщение закрывает кнопку смены досок')
+    assert.equal(await big(), 0); await look('two')
+    await tap('a7a5', 0); await p.waitForTimeout(100)
+    assert.equal(await big(), 0); assert.match(await swap.getAttribute('class'), /call/)
+    const mini = await p.locator('.board').nth(1).boundingBox()
+    await p.touchscreen.tap(mini.x + mini.width / 2, mini.y + mini.height / 2); assert.equal(await big(), 0)
+    await swap.focus(); await p.keyboard.press('Enter'); assert.equal(await big(), 1)
+    assert.equal(await swap.getAttribute('aria-label'), 'Доска A: показать крупно')
+    await tap('h7h6', 1); await btn(p, 'Подтвердить').waitFor(); await look('review')
+    await btn(p, 'Подтвердить').tap(); await p.locator('.curtain').waitFor()
+    assert.equal(await back(), true); await p.getByText('Выйти в меню?').waitFor()
+    assert.equal(await back(), true); await p.locator('dialog').waitFor({ state: 'detached' })
+    await pass(); await look('two-white')
+    await p.getByRole('button', { name: 'Наборы', exact: true }).tap(); await p.locator('dialog').waitFor(); await look('sets')
+    assert.equal(await back(), true)
+    await back(); await btn(p, 'Выйти в меню').tap(); await p.getByText('Незаконченная партия:').waitFor()
+    clean(p)
+    await ctx.close()
+  }
+}
+
+const all = { randomNet, randomLocal, dice, net, random, local, fork, side, sideSkip, sideMate, star, gates, bot, pause, mobile, drop }, only = args.find(a => a in all)
 let bad = 0
 await Promise.all(Object.entries(all).filter(([k]) => !only || k === only).map(async ([k, f]) => {
   const t0 = Date.now()

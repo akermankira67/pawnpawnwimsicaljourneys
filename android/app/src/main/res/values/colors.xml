@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фон игры (src/ui/style.css): им закрашены полосы состояния и навигации и заставка. -->
+    <color name="app_background">#131824</color>
+    <color name="colorPrimary">#131824</color>
+    <color name="colorPrimaryDark">#131824</color>
+    <color name="colorAccent">#FF8463</color>
+</resources>

@@ -1,24 +1,37 @@
 // Показ эффектов: один вызов на одну запись хода. Правил не знает, партию не ждёт и не задерживает.
-import { plan, menOf } from './vfx-plan.js'
-import { Time, Stage, Card, SCENES, outline, unmark, note } from './vfx-scenes.js'
+import { toAct } from '../core/powers.js'
+import { plan, menOf, timeline, introOf, sceneTime, DUR } from './vfx-plan.js'
+import { Time, Stage, Card, outline, unmark, note, readMs } from './vfx-scenes.js'
+import { SCENES, SOUNDS, wordsOf } from './scenes/index.js'
+import { windup, afterglow, setOf } from './vfx-loud.js'
+import { sfx } from './sfx.js'
 
-const CALM = 110, NOTE = 2000 // два неподвижных кадра, с запасом на запуск и отрисовку укладываются в 150; табличка с причиной остаётся после них до двух секунд
+for (const [name, fn] of Object.entries(SOUNDS)) sfx.register(name, fn)
+
+const CALM = 100 // два неподвижных кадра, с запасом на запуск и отрисовку укладываются в 150
 const seen = el => !!el?.isConnected && el.offsetWidth > 0
-let mode = 'full', run = null
+let mode = 'loud', run = null, frozen = false
 const bare = e => ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)
 
-// Табличка после сцены. Ход не держит: уходит при любом действии, новом положении на доске, новой сцене, skip и clear.
-let left = null
-const wipe = () => { left?.(); left = null }
-function linger(el, board) {
+// Табличка после сцены висит столько, сколько нужно для чтения. Ход не держит: уходит при любом действии, новом положении на доске, новой сцене, skip и clear.
+let left = null, hold = null
+const wipe = () => { left?.(); left = null; hold = null }
+function linger(el, board, ms) {
   const was = board.position.join(), press = e => { if (!bare(e)) wipe() }
   const watch = new MutationObserver(() => { if (!el.isConnected || board.position.join() !== was) wipe() })
   watch.observe(board.layer, { subtree: true, childList: true, attributes: true })
-  const timer = setTimeout(wipe, NOTE)
+  // В свёрнутом окне и в паузе (обрыв связи) отсчёт ждёт; потом идёт остаток, а не всё заново.
+  let timer, rest = ms, since = 0
+  const stop = () => { if (since) rest -= performance.now() - since; since = 0; clearTimeout(timer) }
+  const count = () => { stop(); if (!document.hidden && !frozen) { since = performance.now(); timer = setTimeout(wipe, Math.max(0, rest)) } }
+  count()
+  document.addEventListener('visibilitychange', count)
   if (Run.input) for (const k of ['pointerdown', 'keydown']) addEventListener(k, press, true)
+  hold = count
   left = () => {
     clearTimeout(timer)
     watch.disconnect()
+    document.removeEventListener('visibilitychange', count)
     for (const k of ['pointerdown', 'keydown']) removeEventListener(k, press, true)
     el.remove()
   }
@@ -53,32 +66,45 @@ class Run {
       outline(A1, list, 0, half, pairs[1]?.[0])
       outline(A2, list, half, CALM, pairs[1]?.[1])
       card?.still(list, CALM)
-      this.note = note(board, list)
-      this.board = board
       if (!before.fork) unmark(A1, before.pos, after.pos, list, half)
       return CALM
     }
     const A = this.stage(board, menOf(before)), side = B && (men || list.some(p => p.id === 'parallel2')) ? this.stage(B, men ?? []) : null
     // Фигуру уже перетащили на место: не возвращаем её ради повтора движения.
-    const dropped = board.justDropped
-    let t = 0, end = 0
-    for (const p of list) {
+    const dropped = board.justDropped, T = this.time, { items, total } = timeline(list, mode), k = DUR[mode].k
+    T.mode = mode
+    this.slack = []
+    for (const { p, t0, d, gaps } of items) {
       if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'forecastHit', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
-      const e = SCENES[p.id](A, p, t, side, card)
-      end = Math.max(end, e)
-      // Угасания меток идут одновременно: после хода, если он есть.
-      if (p.id === 'effectEnd') t = p.move ? t + 150 : t
-      else t = e
+      const intro = introOf(p, mode), big = intro && p.id.endsWith('2')
+      T.frame()
+      const held = intro ? windup(A, p, t0, t0 + intro, { mode, card, star: big }) : {}
+      // Сама постановка: в своих мс, медленнее в k раз, с градом ударов там, где умение снимает фигуру.
+      A.item = p
+      A.lens = [...gaps]
+      A.used = []
+      T.frame(t0 + intro, k)
+      const e = T.map(SCENES[p.id](A, p, t0 + intro, side, card))
+      T.frame()
+      A.item = null
+      // Хвост заполняет остаток отведённого времени. У угасаний меток хвоста нет: они идут вместе.
+      this.slack.push({ id: p.id, left: Math.round(t0 + d - e) })
+      if (p.id !== 'effectEnd' && p.id !== 'reveal') afterglow(A, p, Math.min(e, t0 + d), t0 + d, { mode, held })
+      else if (held.veil) T.at(held.veil, 'opacity', t0 + d, 0)
     }
-    return Math.max(1, Math.round(end))
+    shake(T, total)
+    return Math.max(1, total)
   }
   play(total) {
     this.total = total
     this.time.build(total)
     this.time.start()
+    this.sound(0)
     this.wait(total)
-    this.stop = e => { if (!bare(e)) this.finish() }
-    this.hide = () => { if (document.hidden) this.finish() }
+    this.t0 = performance.now()
+    // lock — режим «пауза»: нажатие не пропускает сцену, пока стоят часы.
+    this.stop = e => { if (!bare(e) && !(this.lock && this.at() < this.lock - 1)) this.finish() }
+    this.hide = () => { if (document.hidden) this.finish(true) }
     if (Run.input) for (const k of ['pointerdown', 'keydown']) addEventListener(k, this.stop, true)
     document.addEventListener('visibilitychange', this.hide)
   }
@@ -88,12 +114,13 @@ class Run {
     this.timer = setTimeout(() => this.finish(true), ms + 150)
     this.time.anims[0]?.finished.then(() => { if (!this.paused) this.finish(true) }, () => {})
   }
+  sound(from) { this.voice?.stop(); this.voice = mode === 'calm' ? null : sfx.play(this.time.events.filter(e => e.type === 'sound'), from, mode) }
   pause() { if (!this.paused) { this.now = this.at(); this.seek(this.now) } }
   at() { return this.paused ? this.now : Math.min(this.total, Number(this.time.anims[0]?.currentTime ?? 0)) }
-  seek(t) { clearTimeout(this.timer); this.paused = true; this.now = Math.min(this.total, Math.max(0, t)); this.time.seek(this.now) }
-  resume() { if (this.paused) { this.paused = false; this.time.start(this.now); this.wait(this.total - this.now) } }
+  seek(t) { clearTimeout(this.timer); this.voice?.stop(); this.paused = true; this.now = Math.min(this.total, Math.max(0, t)); this.time.seek(this.now) }
+  resume() { if (this.paused) { this.paused = false; this.time.start(this.now); this.sound(this.now); this.wait(this.total - this.now) } }
   // Единственное место, где рисуется итог и убирается всё лишнее.
-  // whole — сцена дошла до конца сама, тогда табличка с причиной ещё остаётся.
+  // whole — сцена дошла до конца сама, тогда после неё остаётся табличка со словами.
   finish(whole = false) {
     if (this.over) return
     this.over = true
@@ -102,10 +129,11 @@ class Run {
     if (this.stop) for (const k of ['pointerdown', 'keydown']) removeEventListener(k, this.stop, true)
     if (this.hide) document.removeEventListener('visibilitychange', this.hide)
     try { this.settle?.() } catch (e) { console.error(e) } finally {
+      this.voice?.stop()
       this.time.stop()
       for (const s of this.stages) s.root.remove()
       this.stages = []
-      if (this.note) { if (whole && !document.hidden && this.note.isConnected) linger(this.note, this.board); else this.note.remove() }
+      if (whole) try { this.say?.() } catch (e) { console.error(e) }
       this.done()
     }
   }
@@ -114,16 +142,23 @@ Run.input = true
 
 export const vfx = {
   get active() { return !!run },
-  setMode(v) { mode = v === 'calm' ? 'calm' : 'full'; if (mode === 'calm') run?.finish() },
+  get mode() { return mode },
+  // 'loud' — яркие (по умолчанию), 'full' — обычные, 'calm' — спокойные: два кадра без звука.
+  setMode(v) { mode = v === 'calm' || v === 'full' ? v : 'loud'; if (mode === 'calm') run?.finish() },
   play(o) {
     wipe()
     run?.finish()
     const r = new Run(o.settle)
     try {
       const list = plan(o).filter(p => p.id !== 'reveal' || seen(o.badge))
-      if (!list.length || document.hidden || !o.board.el.isConnected) { r.finish(); return r.promise }
+      const lines = wordsOf(list)
+      // Место для таблички считаем после settle: доска уже стоит в итоге и своего размера.
+      if (lines.length) r.say = () => { if (seen(o.board.el)) linger(note(o.board, lines, list, menOf(o.after), toAct(o.after)), o.board, readMs(lines)) }
+      if (!list.length || document.hidden || !o.board.el.isConnected) { r.finish(true); return r.promise }
       run = r
+      if (o.lock) r.lock = sceneTime(o)
       r.play(r.build(o, list))
+      if (frozen) r.pause()
     } catch (e) {
       console.error('Эффект не показан', e)
       r.finish()
@@ -131,6 +166,11 @@ export const vfx = {
     return r.promise
   },
   skip() { wipe(); run?.finish() },
+  // Обрыв связи в режиме паузы: сцена, её звук, тряска и отсчёт таблички замирают и потом идут с того же места.
+  // Повторы безопасны, skip и clear работают и в паузе, settle по-прежнему ровно один раз.
+  pause() { if (frozen) return; frozen = true; run?.pause(); hold?.() },
+  resume() { if (!frozen) return; frozen = false; run?.resume(); hold?.() },
+  get paused() { return frozen },
   clear() { wipe(); run?.finish() },
   // Только для страницы просмотра.
   dev: {
@@ -139,4 +179,41 @@ export const vfx = {
   }
 }
 export const { play, skip, clear, setMode } = vfx
+export { sfx, sceneTime }
+
+// Тряска: события quake превращаются в ключевые кадры. on: 'board' — вся доска (град ударов, до 0,15 клетки),
+// 'deco' — только слои рисунка без фигур и координат (до 0,04 клетки). Амплитуда в долях клетки.
+// Что двигаем при 'board': слои самой доски (клетки, метки) и слои внутри SVG сцены — фигуры и рисунок. Рамка с обрезкой
+// стоит. Сам блок .vfx не двигаем никогда: его сдвиг в Chromium то и дело раздувал память до гигабайтов (журнал MEGACOOK,
+// серии по 8 попыток: блок трясётся — 3/8 падений, не трясётся — 0/8).
+function shake(T, total) {
+  const per = new Map()
+  const add = (el, unit, e) => { if (!el) return; if (!per.has(el)) per.set(el, { unit, list: [] }); per.get(el).list.push(e) }
+  for (const e of T.events) if (e.type === 'quake') {
+    const S = e.stage
+    // Внутри SVG единица — 100 на клетку; у слоёв доски — пиксели клетки на момент сборки.
+    for (const el of [S.ground, S.trail, S.air]) add(el, 100, e)
+    if (e.on !== 'board') continue
+    add(S.crew, 100, e)
+    const cell = S.board.el.offsetWidth / 8
+    for (const el of S.board.el.children) if (el !== S.root && !el.classList.contains('vfx') && !el.classList.contains('vfx-note')) add(el, cell, e)
+    for (const el of S.root.children) if (el.tagName !== 'svg') add(el, cell, e)
+  }
+  let seed = 7
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1
+  // Одна случайная дорожка на всё: слои трясутся в ногу, иначе доска «расслаивается».
+  const all = [...per.values()].flatMap(x => x.list), marks = [...new Set(all.flatMap(e => { const out = []; for (let t = e.t; t <= e.t + e.dur; t += 33) out.push(Math.round(t)); out.push(Math.round(e.t + e.dur)); return out }))].filter(t => t <= total).sort((a, b) => a - b)
+  const path = marks.map(t => [t, rnd(), rnd() * .7])
+  for (const [el, { unit, list }] of per) {
+    const power = t => Math.max(0, ...list.map(e => (t >= e.t && t < e.t + e.dur ? e.amp * (1 - (t - e.t) / e.dur) : 0)))
+    // Один ключ на отметку, между ними — плавно.
+    const keys = T.keys(el, 'translate'), px = unit === 100 ? v => (v * 100).toFixed(2) : v => Math.trunc(v * unit) // к нулю: целый пиксель не превышает настоящую амплитуду на маленькой доске
+    if (!keys.length) keys.push({ t: 0, v: '0px 0px' })
+    for (const [t, x, y] of path) {
+      if (t < keys.at(-1).t) continue
+      const a = power(t)
+      keys.push({ t, v: a ? `${px(x * a)}px ${px(y * a)}px` : '0px 0px' })
+    }
+  }
+}
 export default vfx

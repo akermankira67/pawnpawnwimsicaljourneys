@@ -287,7 +287,7 @@ const rewind = (S, c) => {
 // Вторая доска: только расстановка, права и очередь.
 const branch = pos => ({ ...pos, fx: [], cap: null })
 const mined = pos => pos.fx.some(f => f.kind === 'mine')
-// Во время развилки способности отключены, поэтому и проход через ворота не годится.
+// Во время развилки умения отключены, поэтому и проход через ворота не годится.
 const forkable = (pos, m) => m.exit === undefined && !m.castle && !m.ep && !m.promo && !(m.cap && pos.pc[m.cap].o === 'p' && mined(pos))
 
 const KINDS = { n: 'Конь', b: 'Слон' }

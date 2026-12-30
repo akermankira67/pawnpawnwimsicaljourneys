@@ -1,6 +1,8 @@
 // Что показать после записи хода: чистое сравнение двух состояний движка, без DOM и без расчёта правил.
 // Клетки 0..63, фигуры { id, ch, sq }. Клетка мины попадает в план только её владельцу.
+import { giftOptions, inCheck } from '../core/powers.js'
 import { fileOf, rankOf, sq, parseSq, other } from '../core/chess.js'
+import { DURS } from './scenes/index.js'
 
 const make = (c, t) => (c === 'w' ? t.toUpperCase() : t)
 
@@ -211,16 +213,88 @@ function story({ S, after, viewer, act, c, list, set }) {
 
   // Вторая доска закрылась без переноса.
   if ((S.side && !after.side && !after.gift) || (S.gift && !after.gift && act.t === undefined)) {
-    let moveB = null, why = 'unused'
+    let moveB = null, why = giftOptions(S).length ? 'unused' : 'none' // переносить могло быть и некого
     if (S.side) {
       const B = new Sim(S.side.pos)
       moveB = act.b ? B.move(act.b) : null
-      why = after.result ? 'result' : S.side.left > 1 ? 'over' : 'check'
+      const { pos, by, left } = S.side, pc = Object.fromEntries(Object.entries(pos.pc).map(([id, x]) => [id, { ...x, t: B.ch[id]?.toLowerCase() ?? x.t }]))
+      why = after.result ? 'result' : left === 1 && inCheck({ ...pos, at: B.at, pc }, by) ? 'check' : 'over'
     }
     list.push({ id: 'sideClose', c: (S.side ?? S.gift).by, why, moveB })
   } else if (list[0]?.id === 'parallel2' && !after.side) list.push({ id: 'sideClose', c, why: after.result ? 'result' : 'over', moveB: null })
 
   // Обычный ход виден сам по себе, если показывать больше нечего.
   if (move && list.length && act.m !== undefined && !list.some(x => x.move)) list[0].move = move
+  for (const p of list) { const s = smashOf(p); if (s.length) p.smash = s }
   return list
+}
+
+// Фигуры, которые умение снимает с доски: каждой группе — свой град ударов. Обычное взятие без умения сюда не входит,
+// взятие с миной — тоже: его покажет взрыв.
+function smashOf(p) {
+  const one = m => (m?.cap && !m.hold ? [[m.cap.id]] : [])
+  if (p.id === 'pause1' || p.id === 'pause2') return p.steps.flatMap(one)
+  if (p.id === 'shift0' || p.id === 'shift2') return p.cap && !p.hold ? [[p.cap.id]] : []
+  if (p.id === 'charge1') return [p.pair.map(m => m.id)]
+  // Звёздный «Ремонт» разбирает свою пешку: это тоже уничтожение умением.
+  if (p.id === 'repair2') return [[p.donor.id]]
+  if (p.id === 'boom') return [[p.victim.id, p.by.id]]
+  if (p.id === 'doubleMove' || p.id === 'gatePass') return one(p.move)
+  // Развилка: взятие в выбранной ветке сбывается только при выборе — это снятие фигуры умением.
+  if (p.id === 'forkPick') return one(p.moves[p.pick])
+  return []
+}
+
+// ---------- длительности ----------
+// Таблица длительностей сцен собирается здесь: общие такты ниже, длины самих сцен — в dur модулей scenes/<набор>.js.
+// Из столбца loud считается sceneTime: по нему режим «пауза» останавливает часы у обеих программ.
+// После выпуска изменение требует поднять PROTOCOL: любое число loud здесь или в dur модулей и правила timeline ниже.
+// intro — замах до сцены умения (introStar — у звёздного), k — во сколько раз медленнее идёт сама постановка,
+// smash/smash2 — град ударов (первый в очереди и каждый следующий). Длина сцены — полная, вместе с хвостом.
+const BEAT = {
+  loud: { intro: 600, introStar: 900, k: 1.6, smash: 2000, smash2: 500 },
+  full: { intro: 250, introStar: 400, k: 1.15, smash: 1000, smash2: 400 }
+}
+export const DUR = { loud: { ...DURS.loud, ...BEAT.loud }, full: { ...DURS.full, ...BEAT.full } }
+export const MAX_SCENE = 8000
+const POWER = /^(pause|repair|charge|shift|foresight|gates|gravity|parallel)[012]$/
+export const isPower = p => POWER.test(p.id)
+export const introOf = (p, mode) => (isPower(p) ? DUR[mode][p.id.endsWith('2') ? 'introStar' : 'intro'] : 0)
+
+// Где в очереди начинается и сколько длится каждая сцена; gaps — длины града ударов по порядку.
+// Угасания меток идут одновременно, блик карточки — поверх всего.
+export function timeline(list, mode = 'loud') {
+  const D = DUR[mode] ?? DUR.loud
+  let first = true
+  const all = list.map(p => (p.smash ?? []).map(() => { const g = first ? D.smash : D.smash2; first = false; return g }))
+  const lay = () => {
+    let t = 0, end = 0
+    const items = list.map((p, i) => {
+      const gaps = all[i], base = (D[p.id] ?? 0) + (p.id === 'effectEnd' && p.move ? 150 * D.k : 0)
+      const d = base + gaps.reduce((a, b) => a + b, 0)
+      if (p.id === 'reveal') { end = Math.max(end, d); return { p, t0: 0, d, gaps } }
+      const t0 = t
+      end = Math.max(end, t0 + d)
+      t = p.id === 'effectEnd' ? t + (p.move ? 150 * D.k : 0) : t0 + d
+      return { p, t0, d, gaps }
+    })
+    return { items, total: Math.round(end) }
+  }
+  let out = lay()
+  // Очередь не длиннее MAX_SCENE: сперва убираем поздние грады (0 — по этой группе обычное снятие), потом укорачиваем
+  // первый, но не меньше 800 мс. Так sceneTime и настоящая длина совпадают и в самых длинных ходах.
+  const flat = all.flatMap((g, i) => g.map((_, j) => [i, j]))
+  for (const [i, j] of flat.slice(1).reverse()) { if (out.total <= MAX_SCENE) break; all[i][j] = 0; out = lay() }
+  if (out.total > MAX_SCENE && flat.length) { const [i, j] = flat[0]; all[i][j] = Math.max(800, all[i][j] - (out.total - MAX_SCENE)); out = lay() }
+  return out
+}
+
+// Полная «яркая» длительность сцен одного хода. Только по публичному виду: клетка мины, нераскрытый набор и мат,
+// который видит одна сторона, на неё не влияют. Без DOM и настроек; в классике сцен нет — 0.
+export function sceneTime({ before, after, rec }) {
+  try {
+    if (!before?.pos || !after?.pos || !rec?.act || !rec.c) return 0
+    const list = plan({ before, after, rec, viewer: other(rec.c) }).filter(p => !(p.id === 'effectEnd' && p.kind === 'mine'))
+    return Math.min(MAX_SCENE, timeline(list, 'loud').total)
+  } catch { return 0 }
 }

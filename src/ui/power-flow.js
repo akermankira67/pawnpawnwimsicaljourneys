@@ -1,4 +1,4 @@
-// Черновик очереди в режиме «С наборами»: что выбрано, что выбрать дальше и что показать. Экрана и сети не знает.
+// Черновик очереди в режиме «С умениями»: что выбрано, что выбрать дальше и что показать. Экрана и сети не знает.
 import * as P from '../core/powers.js'
 import { fileOf, rankOf, sq, name, parseSq, other } from '../core/chess.js'
 import { SETS } from '../core/sets.js'
@@ -184,6 +184,46 @@ export class Flow {
       names: text.names, answer: text.answer
     }
   }
+}
+
+// ---------- события хода ----------
+// Стоит ли король стороны c на доске B под шахом после хода str.
+function checkedAfter(pos, str, c) {
+  const m = P.legal(pos, pos.turn).find(x => x.str === str)
+  if (!m) return false
+  const pc = m.promo ? { ...pos.pc, [m.id]: { ...pos.pc[m.id], t: m.promo } } : pos.pc
+  return P.inCheck({ ...pos, pc, at: moveChars(pos.at, { ...m, promo: null }).map(x => x || 0) }, c)
+}
+// Почему закрылась доска B или что с ней стало после этой записи.
+function sideNews(S, after, act) {
+  if (!S.side && !S.gift) return act.p === 2 && S.pos.turn && after.sets[S.pos.turn] === 'parallel' && !after.side ? 'Доска B сразу закрыта: на ней мат или пат' : null
+  if (after.side) return null
+  if (after.result && act.t === undefined) return 'Доска B закрыта: партия окончена'
+  if (S.gift) return act.t !== undefined ? 'Фигура перенесена с доски B' : P.giftOptions(S).length ? 'Доска B закрыта: перенос не выбран' : 'Доска B закрыта: переносить было некого'
+  if (after.gift) return P.giftOptions(after).length ? 'Доска B доиграна: можно перенести фигуру' : 'Доска B доиграна: переносить некого'
+  return S.side.left === 1 && checkedAfter(S.side.pos, act.b, S.side.by) ? 'Доска B закрыта: король на B под шахом, переноса нет' : 'Доска B закрыта: ходов на ней больше нет'
+}
+// Важные события одной записи: [{ c, text }], c — кого касается строка.
+export function eventsOf(S, after, rec) {
+  const skip = ['Вторая доска закрыта', 'Вторая доска сразу закрыта', 'Соперник выбирает общий ответ']
+  const out = (rec.events ?? []).filter(t => !skip.includes(t)).map(text => ({ c: rec.c, text }))
+  const side = sideNews(S, after, rec.act)
+  if (side) out.push({ c: (S.side ?? S.gift)?.by ?? rec.c, text: side })
+  for (const c of ['w', 'b']) if (after.led.open[c] && !S.led.open[c]) out.push({ c, text: 'Звезда открыта' })
+  return out
+}
+// События последней очереди каждой стороны, свежие сверху. get(ply) → события записи.
+export function recentEvents(moves, ply, get) {
+  const done = {}, out = []
+  for (let i = ply; i > 0 && !(done.w && done.b); i--) {
+    const { c, act, cells } = moves[i - 1]
+    if (done[c]) continue
+    out.push(...get(i))
+    // Выбор ветки развилки завершает очереди обоих, но сама она началась раньше.
+    if (act.c !== undefined) done[other(c)] = true
+    else if (cells?.length || act.p !== undefined) done[c] = true
+  }
+  return out
 }
 
 // ---------- эффекты ----------
