@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as M from '../src/core/match.js'
 import * as P from '../src/core/powers.js'
 import { sha256 } from '../src/core/sha256.js'
-import { SET_KEYS } from '../src/core/sets.js'
+import { SET_KEYS, SETS } from '../src/core/sets.js'
 import { Session, randomSet } from '../src/net/session.js'
 
 const copy = x => JSON.parse(JSON.stringify(x))
@@ -169,7 +169,7 @@ test('в конце партии раскрываются оба набора: �
     const w = table({ hostColor, sets: ['shift', 'gravity'], tc: { base: 60, inc: 0 } }); w.play('e2e4', 'e7e5')
     hidden(w, w.host); hidden(w, w.guest)
     end(w); w.same(); assert.equal(w.host.match.result.kind, kind)
-    for (const s of [w.host, w.guest]) { assert.deepEqual(s.match.power.sets, { w: 'shift', b: 'gravity' }); assert.match(M.toPgn(s.match), /Наборы: Сдвиг и Тяжесть/) }
+    for (const s of [w.host, w.guest]) { assert.deepEqual(s.match.power.sets, { w: 'shift', b: 'gravity' }); assert.ok(M.toPgn(s.match).includes(`Наборы: ${SETS.shift.name} и ${SETS.gravity.name}`)) }
     const saved = copy(w.host.save()); w.link(false); w.revive('host', saved); w.link(true); w.same(); assert.equal(w.host.match.power.sets.b, 'gravity')
   }
 })
@@ -312,9 +312,10 @@ test('случайные наборы: выбрать вручную или по
 })
 test('случайный набор выпадает равновероятно', () => {
   const seen = Object.fromEntries(SET_KEYS.map(k => [k, 0]))
-  for (let i = 0; i < 8000; i++) seen[randomSet()]++
+  const total = 1000 * SET_KEYS.length // по 1000 на набор при любом их числе
+  for (let i = 0; i < total; i++) seen[randomSet()]++
   for (const [k, n] of Object.entries(seen)) assert.ok(Math.abs(n - 1000) <= 120, k + ' ' + n)
-  assert.equal(Object.values(seen).reduce((a, b) => a + b), 8000)
+  assert.equal(Object.values(seen).reduce((a, b) => a + b), total)
 })
 
 // Самая придирчивая длительность: зависит от всего, что передано. Любое различие сторон станет расхождением.

@@ -555,6 +555,15 @@ function botPlay(a) {
 }
 // Возврат снимает ответ бота вместе со своим ходом.
 const botUndo = () => M.undoTo(game.match(), game.color)
+// Бот соглашается на ничью, только если он не впереди по материалу на доске
+const WORTH = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }
+function offerBotDraw() {
+  const m = game.match(), sum = c => board.position.reduce((a, p) => a + (p && C.colorOf(p) === c ? WORTH[p.toLowerCase()] ?? 0 : 0), 0)
+  const bot = C.other(game.color)
+  if (sum(bot) > sum(game.color)) return toast('Бот отказался от ничьей')
+  stopBot(); M.finish(m, null, 'agreement', now()); beep('end'); game.persist(); refresh()
+  toast('Бот согласился на ничью')
+}
 function undoBot() {
   const m = game.match(), to = botUndo()
   if (to === null || !M.truncate(m, to, now())) return
@@ -1262,11 +1271,14 @@ function actions() {
     list = [
       button('Вернуть ход', undoBot, { ic: 'undo', disabled: flow.active || botUndo() === null, title: flow.active ? 'Сначала закончите или отмените умение' : undoTitle(m, botUndo()) }),
       confirmButton('Сдаться', 'Точно?', () => { stopBot(); M.finish(m, C.other(game.color), 'resign', now()); beep('end'); game.persist(); refresh() }, { ic: 'flag' }),
+      button('Ничья', offerBotDraw, { ic: 'half', disabled: flow.active || m.moves.length < 2 }),
       button('В меню', () => game.leave(), { ic: 'exit' })]
   } else {
     list = [
       game.power ? button('Вернуть ход', undoLocal, { ic: 'undo', disabled: !!game.handing || flow.active || lastPlain(m) === null, title: flow.active ? 'Сначала закончите или отмените умение' : undoTitle(m, lastPlain(m)) }) : button('Вернуть ход', () => { M.truncate(m, m.moves.length - 1, now()); viewPly = null; if (game.turn) board.flip(M.turnOf(m) === 'b'); refresh() }, { ic: 'undo', disabled: !m.moves.length }),
       confirmButton('Сдаться', 'Точно?', () => { M.finish(m, C.other(M.turnOf(m)), 'resign', now()); beep('end'); if (game.power) game.persist(); refresh() }, { ic: 'flag', disabled: !!game.handing }),
+      // За одним экраном оба игрока рядом: второе нажатие и есть согласие
+      confirmButton('Ничья', 'Согласны?', () => { M.finish(m, null, 'agreement', now()); beep('end'); if (game.power) game.persist(); refresh() }, { ic: 'half', disabled: !!game.handing || m.moves.length < 2 }),
       game.power ? button('В меню', () => game.leave(), { ic: 'exit' }) : confirmButton('В меню', 'Бросить партию?', () => game.leave(), { ic: 'exit' })]
   }
   ui.actions.replaceChildren(...list.filter(Boolean))

@@ -446,7 +446,7 @@ test('скрытый набор: известная сторона играет 
   assert.equal(P.textOf(S, act), 'Умение')
   assert.equal(P.apply(S, { ...act, k: [s('b8'), s('d5')], reveal: show('b', 'gates') }), null) // набор верный, выбор нет
   const full = { ...act, k: [s('b8'), s('c5')], reveal: show('b', 'gates') }, out = P.apply(S, full)
-  assert.deepEqual([out.S.sets.b, out.S.shown, out.rec.events, out.rec.act], ['gates', { w: false, b: true }, ['Раскрыт набор: Порталы'], full])
+  assert.deepEqual([out.S.sets.b, out.S.shown, out.rec.events, out.rec.act], ['gates', { w: false, b: true }, ['Раскрыт набор: ' + SETS.gates.name], full])
   assert.equal(strip(go(B, 'e2e4', full)), strip(out.S))
   // Набор можно открыть и отдельно, в чужую очередь; ход при этом не тратится.
   const alone = P.apply(W, { reveal: show('b', 'gates') })

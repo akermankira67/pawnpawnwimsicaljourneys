@@ -45,6 +45,9 @@ export class Board {
     this.el.addEventListener('focus', () => this.drawAim())
     this.el.addEventListener('blur', () => this.drawAim())
     this.el.addEventListener('contextmenu', e => e.preventDefault())
+    // Windows начинает родное перетаскивание и выделение текста (координат) поверх нашего: запрещаем оба
+    this.el.addEventListener('dragstart', e => e.preventDefault())
+    this.el.addEventListener('selectstart', e => e.preventDefault())
     this.el.addEventListener('keydown', e => this.key(e))
     this.layout()
   }
