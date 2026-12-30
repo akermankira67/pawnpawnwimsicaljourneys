@@ -144,7 +144,7 @@ export class Flow {
         out.end = !!node.end
         if (node.sq) out.squares = node.sq
         // Поле тяжести: выбор угла сразу показывает весь квадрат.
-        if (S.sets[me] === 'gravity' && this.i === 2 && !this.k.length) out.area = square
+        if (((S.sets[me] === 'gravity' && this.i === 2) || SETS[S.sets[me]].powers[this.i].effect === 'field') && !this.k.length) out.area = square
         else if (node.mv) out.moves = node.mv
         else if (node.opt) out.options = node.opt
         return out

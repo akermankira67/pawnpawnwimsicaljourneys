@@ -1,5 +1,6 @@
 // Режим «С умениями»: два браузера через локальный ретранслятор и игра за одним экраном.
 // node test/e2e-powers.mjs [randomNet|randomLocal|dice|net|random|local|fork|side|sideSkip|sideMate|star|gates|bot|pause|mobile|drop] [--shots папка]
+import { SETS, SET_KEYS } from '../src/core/sets.js'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
@@ -110,7 +111,7 @@ async function net() {
   await b.fill('#code', id)
   await btn(b, 'Подключиться').click()
   for (const p of [a, b]) await p.locator('.sp').waitFor({ timeout: 45000 })
-  assert.equal(await a.locator('.sp-card').count(), 8)
+  assert.equal(await a.locator('.sp-card').count(), SET_KEYS.length)
   await a.locator('[data-set=charge]').click()
   await shot(a, 'pick')
   await btn(a, 'Выбрать «Killer Queen»').click()
@@ -465,7 +466,7 @@ async function random() {
 }
 
 // Случайные наборы: выбора нет, каждый видит свой набор, чужой скрыт.
-const NAMES = ['The World', 'Crazy Diamond', 'Killer Queen', 'The Hand', 'King Crimson', 'Sticky Fingers', 'Echoes ACT 3', 'D4C']
+const NAMES = SET_KEYS.map(k => SETS[k].name)
 const mineOf = async p => (await p.getByText(/^Ваш набор: /).innerText()).replace('Ваш набор: ', '')
 async function randomNet() {
   const q = '?relay=' + relay.url, a = await open(q, 'Аня'), b = await open(q, 'Боря')

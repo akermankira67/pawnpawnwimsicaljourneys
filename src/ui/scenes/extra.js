@@ -1,0 +1,72 @@
+// Локальные рисунки поверх общей шкалы: орбиты, режущие штрихи, волны, нити и частицы.
+import { EXTRA } from '../../core/extra.js'
+import { circle, shape, star, tone, HIT, OUT } from '../vfx-scenes.js'
+import { setIcon } from '../power-icons.js'
+
+export const scenes = {}, dur = { loud:{}, full:{} }, words = {}
+const ink = '#17111f'
+const strokes = {
+  precision:'M0 -24L-7 -50 0 -95 7 -50Z',
+  blade:'M-40 36Q-25 -55 65 -84Q-18 -32 -40 36Z',
+  flame:'M0 -28Q-36 -50 -3 -100Q-6 -68 14 -75Q26 -40 0 -28',
+  web:'M0 0L0 -110M0 -40L35 -20M0 -80L69 -40',
+  void:'M0 -90Q90 -50 10 5Q54 -44 0 -90',
+  script:'M-12 -42L-16 -84 16 -84 12 -42ZM-8 -74H8M-8 -64H4',
+  bloom:'M0 -30Q-45 -48 0 -88Q45 -48 0 -30',
+  haze:'M0 -55a15 15 0 1 1 1 0M18 -80a5 5 0 1 1 1 0',
+  zero:'M-18 -62L0 -44 18 -62M0 -44V-95',
+  thread:'M0 0C-75 -25 75 -72 0 -112',
+  disc:'M-35 -45A57 57 0 0 1 35 -45L42 -58A72 72 0 0 0 -42 -58Z',
+  repel:'M0 -34V-92M-15 -76L0 -92 15 -76',
+  speed:'M-24 -44L0 -65 24 -44M-24 -70L0 -91 24 -70',
+  spin:'M0 -25Q-65 -50 0 -88Q82 -110 100 -15',
+  shelter:'M-18 -42V-90L18 -80V-42Z',
+  pack:'M-16 -24L-8 -92M0 -24L10 -102M16 -24L28 -89',
+  bubble:'M0 -36a22 22 0 1 1 1 0M-13 -55Q-13 -68 0 -71',
+  calamity:'M-10 -90L-13 -47 5 -51 0 -18 25 -63 4 -60 14 -90Z',
+  magnet:'M0 -88V-32M-15 -48L0 -32 15 -48'
+}
+function trace(S,key,i,s,t) {
+  const {T}=S, [x,y]=S.c(s), color=EXTRA[key].color
+  const n=key==='web'?6:4+i*2
+  const motif=Array.from({length:n},(_,j)=>'<g transform="rotate('+360*j/n+')">'+
+    shape(strokes[key], 'fill="none" stroke="'+ink+'" stroke-width="9"')+
+    shape(strokes[key], 'fill="none" stroke="'+color+'" stroke-width="4"')+'</g>').join('')
+  const wheel=S.put(S.trail,x,y,shape(tone(84,11,30),'fill="'+color+'" opacity=".5"')+motif)
+  const inward=['void','magnet','zero','shelter'].includes(key)
+  T.show(wheel,t,t+560,100,170)
+  T.at(wheel,'scale',0,inward?'1.35':'.2').to(wheel,'scale',t,t+480,inward?'.25':String(.9+i*.21),OUT)
+  const turn=['spin','disc','void','blade'].includes(key)?250:18
+  T.to(wheel,'rotate',t,t+520,(i===1?-turn:turn)+'deg')
+  const flare=S.put(S.air,x,y,shape(star(48,9,13+i,.5),'fill="'+ink+'"')+
+    shape(star(37,9,13+i,.5),'fill="'+color+'"')+circle(11,'fill="white"'))
+  T.show(flare,t+250,t+420,25,90)
+  T.at(flare,'scale',0,'.2').to(flare,'scale',t+250,t+325,'1.1',HIT)
+}
+for (const [key,set] of Object.entries(EXTRA)) set.powers.forEach((spec,i)=>{
+  const id=key+i
+  dur.full[id]=i===2?1500:1150
+  dur.loud[id]=i===2?2600:2100
+  words[id]=()=>[spec.name]
+  scenes[id]=(S,p,t)=>{
+    const {T}=S, pts=p.squares??[p.to??p.sq]
+    const end=t+(i===2?520:340)
+    const [x,y]=S.c(p.from??pts[0])
+    const glyph=setIcon(key).replace(/^<svg[^>]*>|<\/svg>$/g,'')
+    const seal=S.put(S.air,x,y,circle(34,'fill="'+ink+'" stroke="'+set.color+'" stroke-width="4"')+
+      '<g transform="translate(-24 -24) scale(2)" fill="none" stroke="'+set.color+'" stroke-width="1.8">'+glyph+'</g>')
+    T.show(seal,t,end,65,100)
+    T.at(seal,'scale',0,'1.4').to(seal,'scale',t,t+190,'.85',OUT)
+    T.event(t,'sound',{kind:'whoosh',dur:220}).event(end,'sound',{kind:'stamp'})
+    if (p.strike) {
+      const [u,v]=S.c(p.to)
+      const trail=S.put(S.trail,x,y,shape('M0 0L'+(u-x)+' '+(v-y),'stroke="'+set.color+'" stroke-width="9" stroke-dasharray="16 7"'))
+      T.show(trail,end-200,end+180,60,130)
+      S.move(p.strike,end-200,200)
+      if (p.exchange) S.move(p.exchange,end-200,200)
+    }
+    pts.forEach((s,j)=>trace(S,key,i,s,end-250+j*28))
+    if (p.move) S.move(p.move,end+210,170)
+    return end+420
+  }
+})

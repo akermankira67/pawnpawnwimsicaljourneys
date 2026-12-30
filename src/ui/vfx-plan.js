@@ -1,3 +1,4 @@
+import { EXTRA } from '../core/extra.js'
 // Что показать после записи хода: чистое сравнение двух состояний движка, без DOM и без расчёта правил.
 // Клетки 0..63, фигуры { id, ch, sq }. Клетка мины попадает в план только её владельцу.
 import { giftOptions, inCheck } from '../core/powers.js'
@@ -84,6 +85,18 @@ function power(S, after, act, c, viewer, sim) {
   const between = (a, b) => {
     const df = Math.sign(fileOf(b) - fileOf(a)), dr = Math.sign(rankOf(b) - rankOf(a))
     return sim.on(sq(fileOf(b) - df, rankOf(b) - dr))
+  }
+  if (Object.hasOwn(EXTRA,key)) {
+    const spec=EXTRA[key].powers[act.p]
+    if (spec.effect==='field') return {scene:{...head,squares:FIELD.map(d=>k[0]+d)},last}
+    if (spec.effect || spec.as) return {scene:{...head,sq:k[0]},last}
+    const [from,to]=k, man=sim.on(from), target=sim.on(to)
+    const exchange=spec.partner ? {id:target.id,ch:target.ch,from:to,to:from} : null
+    const cap=exchange ? null : target
+    const strike={id:man.id,ch:man.ch,from,to,cap}
+    sim.put(man.id,to)
+    if (exchange) sim.put(target.id,from)
+    return {scene:{...head,from,to,strike,exchange,cap},last,hit:cap?strike:null}
   }
   switch (id) {
     case 'pause0': return { scene: { ...head, ...shift(k[1]) }, last }
@@ -233,6 +246,7 @@ function story({ S, after, viewer, act, c, list, set }) {
 // взятие с миной — тоже: его покажет взрыв.
 function smashOf(p) {
   const one = m => (m?.cap && !m.hold ? [[m.cap.id]] : [])
+  if (p.strike) return one(p.strike)
   if (p.id === 'pause1' || p.id === 'pause2') return p.steps.flatMap(one)
   if (p.id === 'shift0' || p.id === 'shift2') return p.cap && !p.hold ? [[p.cap.id]] : []
   if (p.id === 'charge1') return [p.pair.map(m => m.id)]
@@ -258,7 +272,7 @@ const BEAT = {
 export const DUR = { loud: { ...DURS.loud, ...BEAT.loud }, full: { ...DURS.full, ...BEAT.full } }
 export const MAX_SCENE = 8000
 const POWER = /^(pause|repair|charge|shift|foresight|gates|gravity|parallel)[012]$/
-export const isPower = p => POWER.test(p.id)
+export const isPower = p => POWER.test(p.id) || Object.hasOwn(EXTRA,p.id.slice(0,-1))
 export const introOf = (p, mode) => (isPower(p) ? DUR[mode][p.id.endsWith('2') ? 'introStar' : 'intro'] : 0)
 
 // Где в очереди начинается и сколько длится каждая сцена; gaps — длины града ударов по порядку.

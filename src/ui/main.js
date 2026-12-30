@@ -209,7 +209,7 @@ function setup(kind) {
   const scenes = choice('Эффекты в партии', SCENES, prefs.scenes === 'pause' ? 'pause' : 'skip', k => { prefs.scenes = k; store.set('prefs', prefs); showMode() }, 'half')
   const showMode = () => {
     scenes.hidden = about.hidden = sets.hidden = prefs.mode !== 'power'
-    about.textContent = (prefs.picks === 'random' ? 'Каждому выпадет один из восьми наборов по три умения.' : 'Каждый выбирает один из восьми наборов по три умения.') + ' Умения открываются с четвёртого хода.' + (kind === 'random' ? ' Если соперник выбрал другое, решает тот, чей стол откроется.' : '') + (prefs.scenes === 'pause' ? ' Пока идёт эффект, часы стоят и ходить нельзя.' : '')
+    about.textContent = (prefs.picks === 'random' ? 'Каждому выпадет один из 27 наборов по три умения.' : 'Каждый выбирает один из 27 наборов по три умения.') + ' Умения открываются с четвёртого хода.' + (kind === 'random' ? ' Если соперник выбрал другое, решает тот, чей стол откроется.' : '') + (prefs.scenes === 'pause' ? ' Пока идёт эффект, часы стоят и ходить нельзя.' : '')
     if (rotate) rotate.hidden = prefs.mode === 'power'
   }
   showMode()
@@ -1173,7 +1173,7 @@ function refreshPick() {
 // Случайная карточка сразу показывает, что выпало: подтверждать или нет, решает игрок.
 function pickCards() {
   const cards = setPicker({ value: game.choice, onPick: k => { game.choice = k; game.persist(); refresh(false) } })
-  const note = h('small', { role: 'status' }, 'Выпадет один из восьми, до начала можно передумать')
+  const note = h('small', { role: 'status' }, 'Выпадет один из 27, до начала можно передумать')
   return [h('button', { type: 'button', class: 'item dice', onclick: () => {
     const k = randomSet()
     cards.querySelector(`[data-set=${k}]`).click()

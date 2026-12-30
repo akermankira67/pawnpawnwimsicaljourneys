@@ -1,3 +1,4 @@
+import { EXTRA } from '../core/extra.js'
 // Шкала времени, сцена поверх доски, общий набор приёмов и из него — постановка каждого умения.
 // Всё движение — функция времени в мс от начала показа, поэтому работают пауза и покадровый шаг.
 // Единица геометрии: 100 на клетку, поле 800×800.
@@ -624,6 +625,7 @@ function fold(B, t0, t1) {
 
 // ---------- спокойный режим ----------
 const TINT = { pause: GOLD, repair: TEAL, charge: ROSE, shift: COBALT, foresight: RED, gates: AZURE, gravity: LIME, parallel: '#B798EF' }
+for (const [key,set] of Object.entries(EXTRA)) TINT[key]=set.color
 const KIND = { mine: ROSE, forecast: RED, freeze: RED, weight: LIME, anchor: LIME, field: LIME, gates: AZURE, double: '#B798EF' }
 const tintOf = p => (p.id === 'effectEnd' ? KIND[p.kind] : TINT[p.id.slice(0, -1)] ?? (/^boom/.test(p.id) ? ROSE : /^for/.test(p.id) ? RED : p.id === 'gatePass' ? AZURE : '#B798EF'))
 // Какие клетки обвести: [клетка, подпись] до и после. Чужая мина клеток не даёт.

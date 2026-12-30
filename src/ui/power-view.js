@@ -1,5 +1,5 @@
 // Панели режима «С наборами»: получают данные и обратные вызовы, движка не знают, каждая функция возвращает элемент.
-//   setPicker({ value, onPick(key) })            восемь карточек; выбор переключает сама и сообщает ключ
+//   setPicker({ value, onPick(key) })            карточки наборов; выбор переключает сама и сообщает ключ
 //   setBadge(key | null, { onClick? })           метка набора у игрока; null — закрытая карточка «Набор скрыт». У элемента есть:
 //       .key; .card — карточка внутри; .reveal(key, { calm? }) → Promise — раскрыть с переворотом 350 мс, calm — сменой кадра
 //       Сам элемент (обёртка) при раскрытии не меняется: на нём эффекты играют щелчок. Хранить его между перерисовками, а не создавать заново
@@ -47,7 +47,7 @@ export function setPicker({ value = null, onPick }) {
     if (at < 0) return
     // Подробности встают под строкой с выбранной карточкой, сами карточки не переезжают.
     const more = h('section', { class: 'sp-more' + (at % 2 ? ' r' : ''), 'aria-label': 'Умения набора ' + SETS[key].name }, powersOf(key))
-    kids[at | 1].after(more)
+    kids[Math.min(at | 1, kids.length - 1)].after(more)
     if (el.isConnected) requestAnimationFrame(() => { more.scrollIntoView({ block: 'nearest' }); cards[at].scrollIntoView({ block: 'nearest' }) })
   }
   el.append(...cards)

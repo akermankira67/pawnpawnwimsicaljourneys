@@ -9,7 +9,7 @@ import { other } from '../core/chess.js'
 import { sha256 } from '../core/sha256.js'
 import { SET_KEYS } from '../core/sets.js'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 export const ABANDON_MS = 60_000
 const FLAG_GRACE_MS = 5_000
 const cleanName = s => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 20) : '') || 'Соперник'

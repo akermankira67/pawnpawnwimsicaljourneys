@@ -162,3 +162,7 @@ button.sb.none:hover { background: var(--raise); }
 .sd-h { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; } .sd-h span:last-child { color: var(--soft); font-size: 14px; }
 
 @media (prefers-reduced-motion: reduce) { .pw-tip, .pw-slot:hover .pw-tip { transition: none; } }
+
+/* Длинные названия в компактной сетке и на карточке соперника. */
+.sp-card b { overflow-wrap: anywhere; }
+.sb > span:last-child { max-width: min(35vw, 19ch); overflow: hidden; text-overflow: ellipsis; }

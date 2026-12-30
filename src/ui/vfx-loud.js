@@ -1,3 +1,4 @@
+import { EXTRA } from '../core/extra.js'
 // Громкий слой сцен: замах перед умением, хвост после него и град ударов, когда умение снимает фигуру с доски.
 // Всё — функция времени шкалы, как и остальные сцены: пауза, покадровый шаг и пропуск работают так же.
 // Правило яркости: всё, что меняет большую часть доски, появляется и уходит плавно (не быстрее 200 мс);
@@ -6,7 +7,7 @@ import { dice, n1, px, path, polar, TAU, mid, circle, shape, text, tone, star, r
 import { setIcon } from './power-icons.js'
 
 const INK = '#17111f'
-const SETS = ['pause', 'repair', 'charge', 'shift', 'foresight', 'gates', 'gravity', 'parallel']
+const SETS = [...Object.keys(EXTRA), 'pause', 'repair', 'charge', 'shift', 'foresight', 'gates', 'gravity', 'parallel']
 const CLASS = { pause: 'vs-gold', repair: 'vs-teal', charge: 'vs-rose', shift: 'vs-cobalt', foresight: 'vs-red', gates: 'vs-azure', gravity: 'vs-lime', parallel: 'vs-lilac' }
 const FOLLOW = { boom: 'charge', boomQuiet: 'charge', forecastHit: 'foresight', forkAnswer: 'foresight', forkPick: 'foresight', gatePass: 'gates', doubleMove: 'parallel', gift: 'parallel', sideClose: 'parallel' }
 const KIND = { mine: 'charge', forecast: 'foresight', freeze: 'foresight', weight: 'gravity', anchor: 'gravity', field: 'gravity', gates: 'gates', double: 'parallel' }
@@ -138,7 +139,7 @@ export function barrage(S, victims, A, len, { by = null, wave = false, mode = 'l
     const pool = Array.from({ length: 6 }, (_, j) => {
       const el = wave
         ? S.put(S.air, 0, 0, circle(60, `fill="none" stroke="${INK}" stroke-width="14"`) + circle(60, `fill="none" stroke="${j % 2 ? '#fff' : tint}" stroke-width="7"`) + shape(tone(58, 12, 40), `fill="${INK}" opacity=".35"`))
-        : S.put(S.air, 0, 0, shape(path([[-26, -26], [-150, -8], [-170, 0], [-150, 8], [-26, 26]]), `fill="${tint}" opacity=".55"`) + shape(path([[-30, -6], [-120, -1], [-120, 1], [-30, 6]]), `fill="${INK}"`) + `<g transform="scale(.86)">${mid(art(by?.ch ?? 'p', CLASS[set]))}</g>`)
+        : S.put(S.air, 0, 0, shape(path([[-26, -26], [-150, -8], [-170, 0], [-150, 8], [-26, 26]]), `fill="${tint}" opacity=".55"`) + shape(path([[-30, -6], [-120, -1], [-120, 1], [-30, 6]]), `fill="${INK}"`) + `<g transform="scale(.86)">${mid(art(by?.ch ?? 'p', CLASS[set] ?? 'vs-gold'))}</g>`)
       T.at(el, 'opacity', 0, 0)
       return el
     })

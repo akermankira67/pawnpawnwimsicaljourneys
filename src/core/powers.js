@@ -1,6 +1,7 @@
 // Движок режима «С наборами». Чистые функции: состояние S — обычный JSON и после создания не меняется.
 // Каждое умение — список допустимых выборов: по нему работают и подсказки, и проверка действия, и поиск мата.
 import { sq, fileOf, rankOf, name, parseSq, other, isAttacked, PIECES, PROMOTIONS, START_FEN, fromFen, insufficientMaterial } from './chess.js'
+import { EXTRA } from './extra.js'
 import { SETS } from './sets.js'
 import { sha256 } from './sha256.js'
 
@@ -429,6 +430,84 @@ const POWERS = {
       } }
   ]
 }
+
+// Дополнительные наборы используют тот же список выборов, что и исходные восемь.
+function extraPower(p) {
+  if (p.effect) return {
+    say: [p.effect === 'field' ? 'Выберите нижний левый угол квадрата' : 'Выберите фигуру соперника', OPEN.say],
+    calm: true,
+    list(S) {
+      if (p.effect === 'field') return marks(S, CELLS.filter(s => fileOf(s)<7 && rankOf(s)<7).map(s=>({s})), 'field', p.len, sq=>({sq}))
+      const targets = foesOf(S.pos, S.pos.turn, p.types).filter(({id}) => !S.pos.fx.some(f=>f.pid===id && f.kind===p.effect))
+      return marks(S, targets, p.effect, p.len, (s,pid)=>({pid}))
+    }
+  }
+  if (p.as) return {
+    say: ['Выберите свою пешку'],
+    list({pos, ...rest}) {
+      const c = pos.turn
+      return own(pos,c,'p').filter(({id})=>!look(pos).as.has(id) && !stuck(pos,id)).map(({s,id})=>({
+        k:[s], pos:mark({...rest,pos},pos,'double',c,p.len,{pid:id,as:p.as}), span:[s,s], note:name(s)
+      })).filter(e=>!inCheck(e.pos,c))
+    }
+  }
+  const enemy = ['push','pull','enemy'].includes(p.mode)
+  return {
+    say: [enemy ? 'Выберите фигуру соперника' : 'Выберите свою фигуру', p.partner ? 'Выберите вторую фигуру' : 'Выберите поле назначения', 'Сходите другой фигурой'],
+    list(S) {
+      const {pos} = S, c = pos.turn, out = []
+      for (const {s,id} of own(pos,enemy?other(c):c,p.types)) {
+        const a = pos.pc[id]
+        if (stuck(pos,id)) continue
+        for (const to of CELLS) {
+          if (to===s || (a.t==='p' && edge(to))) continue
+          const hit = pos.at[to], b = pos.pc[hit]
+          if (p.partner) {
+            if (!hit || b.c!==c || !p.partner.includes(b.t) || b.t===a.t || gap(s,to)>p.radius ||
+              stuck(pos,hit) || (b.t==='p' && edge(s))) continue
+            const q = relocate(pos,[id,to],[hit,s])
+            if (!inCheck(q,c)) out.push({k:[s,to],pos:q,span:[s,to],note:spot(pos,s)+' ↔ '+spot(pos,to)})
+            continue
+          }
+          const dx=fileOf(to)-fileOf(s), dy=rankOf(to)-rankOf(s)
+          if (!p.test(Math.abs(dx), c==='w'?dy:-dy)) continue
+          if (hit && (enemy || b.c===c || b.t==='k' || ['quiet','before'].includes(p.mode) ||
+            look(pos).fields.some(f=>f.of===c && inField(f,s)))) continue
+          if (!hit && p.mode==='hit') continue
+          const df=Math.sign(dx), dr=Math.sign(dy), stride=df+8*dr
+          if (!p.jump) {
+            let blocked=false
+            for (let j=1;j<gap(s,to);j++) if (pos.at[s+j*stride]) { blocked=true; break }
+            if (blocked) continue
+          }
+          if (p.mode==='push' || p.mode==='pull') {
+            const push=p.mode==='push', start=push?s:to, dir=push?-1:1
+            let x=fileOf(start)+df*dir, y=rankOf(start)+dr*dir
+            if (p.mode==='pull' && !p.star) {
+              while (inside(x,y) && free(pos,sq(x,y))) { x+=df; y+=dr }
+            }
+            const source=inside(x,y) && pos.pc[pos.at[sq(x,y)]]
+            if (!source || source.c!==c || source.t==='k' || (p.types==='p' && source.t!=='r')) continue
+          }
+          if (p.mode==='before') {
+            const e=before(S,id,s,to,m=>m.id!==id)
+            if (e) out.push(e)
+          } else if (!hit) {
+            const e=slide(S,id,s,to)
+            if (e) out.push(e)
+          } else {
+            const q=edit(pos)
+            take(q,hit)
+            shiftTo(q,id,to)
+            if (!inCheck(q,c)) out.push({k:[s,to],pos:fixRights(q),cap:{id,from:s,to,cap:hit},span:[s,to],note:spot(pos,s)+'×'+name(to)})
+          }
+        }
+      }
+      return out
+    }
+  }
+}
+for (const [key,set] of Object.entries(EXTRA)) POWERS[key]=set.powers.map(extraPower)
 
 // До трёх шагов одной фигурой: дерево неглубокое, поэтому идём по выбранному пути, а не по полному списку.
 function longPause(S, k) {

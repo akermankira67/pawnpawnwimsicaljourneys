@@ -1,3 +1,4 @@
+import { EXTRA } from '../core/extra.js'
 // Иконки наборов, умений и эффектов. Простая геометрия на поле 24×24, цвет берётся из currentColor.
 const svg = body => `<svg class="pi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
 const line = d => `<path d="${d}"/>`
@@ -66,6 +67,11 @@ const EFFECT = {
   gates: portals,
   freeze: line('M12 2.5v19M3.8 7.2l16.4 9.6M20.2 7.2L3.8 16.8M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5'),
   gift: line('M4.5 11.5h15v9h-15zM3 7.5h18v4H3zM12 7.5v13M12 7.5C7 7.5 6.5 3 9 3s3 4.5 3 4.5s.5-4.5 3-4.5s2 4.5-3 4.5')
+}
+for (const [key,set] of Object.entries(EXTRA)) {
+  SET[key]=line(set.glyph)
+  POWER[key]=set.powers.map((p,i)=>'<g transform="translate(3 0) scale(.75)">'+SET[key]+'</g>'+
+    Array.from({length:i+1},(_,j)=>disc(12+5*j-2.5*i,21,1.3)).join(''))
 }
 const unknown = ring(12, 12, 8) + line('M9.5 9.5a2.5 2.5 0 1 1 2.5 3v1.5M12 17v.01')
 
