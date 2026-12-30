@@ -676,8 +676,13 @@ export function maskFor(S, color) {
   const hide = pos => (pos?.fx?.some(f => f.kind === 'mine' && f.owner === foe && (f.pid !== null || f.s !== undefined))
     ? { ...pos, fx: pos.fx.map(f => { if (f.kind !== 'mine' || f.owner !== foe) return f; const { s, ...rest } = f; return { ...rest, pid: null } }) }
     : pos)
+  const view = pos => {
+    const q=hide(pos)
+    if (!q.fx.some(f=>f.concealed && f.owner===foe)) return q
+    return {...q,fx:q.fx.map(f=>f.concealed && f.owner===foe?{...f,cells:[]}:f)}
+  }
   return {
-    ...S, pos: hide(S.pos), line: S.line.map(x => ({ ...x, pos: hide(x.pos) })),
+    ...S, pos: view(S.pos), line: S.line.map(x => ({ ...x, pos: view(x.pos) })),
     sets: S.shown?.[foe] ? S.sets : { ...S.sets, [foe]: null }
   }
 }
@@ -898,6 +903,13 @@ const capturerValue = (S, act) => {
 // Добавки за то, чего не видит короткий расчёт: мина у атакованной пешки, прогноз на фигуру под ударом и т.п.
 function powerBonus(S, color, set, i, k) {
   const foe = other(color), board = P.chars(S.pos, { effective: true }), hit = (sq, by) => C.isAttacked(board, sq, by)
+  if (set==='speed' && i===1) return S.pos.tempo?.[color]?0:42
+  if (set==='calamity' && i===0) return hit(k[0],foe)?48:0
+  if (set==='shelter' && i===1) return hit(k[0],foe)?40:8
+  if (set==='haze' && i===1) return [0,1,8,9].reduce((v,d)=>{
+    const man=S.pos.pc[S.pos.at[k[0]+d]]
+    return !man || man.t==='k'?v:v+(man.c===foe?1:-1)*VAL[TYPE[man.t]]*.08
+  },0)
   if (set === 'charge' && i === 0) return 15 + (hit(k[0], foe) ? 60 : 0)
   if (set === 'foresight' && i === 0) return hit(k[0], color) ? 35 : 5
   if (set === 'gates' && i === 1) return 10
@@ -938,7 +950,7 @@ function leaves(S, i, L) {
     let opts = []
     if (node.mv) opts = rankMoves(node.pos, node.mv).slice(0, Math.max(2, L.width - 1))
     else if (node.sq) opts = rankSquares(S, node).slice(0, L.width)
-    else if (node.opt) opts = node.opt.map(o => o.v)
+    if (node.opt) opts = [...node.opt.map(o => o.v),...opts]
     for (const o of opts) walk([...picks, o])
   }
   walk([])

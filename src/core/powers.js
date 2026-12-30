@@ -32,7 +32,9 @@ function look(pos) {
   if (v) return v
   const as = new Map(), still = new Set(), heavy = new Set(), fields = []
   for (const f of pos.fx) {
-    if (f.kind === 'double') as.set(f.pid, f.as)
+    if (f.kind === 'double' || f.kind==='mimic') as.set(f.pid, f.as)
+    else if (f.kind==='beast') as.set(f.pid,'u')
+    else if (f.kind==='armor') as.set(f.pid,'v')
     else if (f.kind === 'freeze' || f.kind === 'anchor') still.add(f.pid)
     else if (f.kind === 'weight') heavy.add(f.pid)
     else if (f.kind === 'field') fields.push(f)
@@ -45,11 +47,30 @@ function look(pos) {
 
 export const chars = (pos, { effective = false } = {}) => look(pos)[effective ? 'eff' : 'raw'].slice()
 export const kingSq = (pos, c) => look(pos).raw.indexOf(make(c, 'k'))
-const threatened = (board, c) => {
-  const k = board.indexOf(make(c, 'k'))
-  return k >= 0 && isAttacked(board, k, other(c))
+const geometry = { ...PIECES, u:PIECES.k, v:{...PIECES.r,leaps:PIECES.n.leaps} }
+function attacked(pos,board,s,c) {
+  if (pos.fx.some(f=>f.kind==='wall')) {
+    board=board.slice()
+    for (const f of pos.fx) if (f.kind==='wall') for(const t of f.cells) board[t]='#'
+  }
+  if (isAttacked(board,s,c)) return true
+  for (const f of pos.fx) if (f.kind==='armor'||f.kind==='beast') {
+    const type=f.kind==='armor'?'v':'u'
+    for (const [x,y] of geometry[type].leaps) if (board[offset(s,x,y)]===make(c,type)) return true
+    if (type==='v') for (const [x,y] of PIECES.r.slides) {
+      for (let t=offset(s,x,y);t>=0;t=offset(t,x,y)) if (board[t]) {
+        if (board[t]===make(c,type)) return true
+        break
+      }
+    }
+  }
+  return false
 }
-export const inCheck = (pos, c) => threatened(look(pos).eff, c)
+const threatened = (board, c, pos) => {
+  const k = board.indexOf(make(c, 'k'))
+  return k >= 0 && attacked(pos,board,k,other(c))
+}
+export const inCheck = (pos, c) => threatened(look(pos).eff, c, pos)
 export const lossOf = (pos, c) =>
   Object.values(pos.pc).reduce((n, p) => n + (p.c === c && p.fate === 'captured' ? PRICE[p.o] : 0), 0)
 
@@ -57,7 +78,7 @@ export const lossOf = (pos, c) =>
 function probe(pos, c, edits) {
   const b = look(pos).eff.slice()
   for (const [s, ch] of edits) b[s] = ch
-  return { safe: !threatened(b, c), check: threatened(b, other(c)) }
+  return { safe: !threatened(b, c, pos), check: threatened(b, other(c), pos) }
 }
 
 const edit = pos => ({ ...pos, at: pos.at.slice(), pc: { ...pos.pc } })
@@ -92,7 +113,7 @@ const relocate = (pos, ...pairs) => {
 
 // ---------- обычные ходы ----------
 function* pseudo(pos, c, from, info) {
-  const { at, pc } = pos, id = at[from], p = pc[id], t = info.as.get(id) ?? p.t, def = PIECES[t]
+  const { at, pc } = pos, id = at[from], p = pc[id], t = info.as.get(id) ?? p.t, def = geometry[t]
   const f0 = fileOf(from), r0 = rankOf(from), dir = c === 'w' ? 1 : -1
   const bound = t !== 'k' && info.fields.some(f => f.of === c && inField(f, from))
   const reach = info.heavy.has(id) ? 2 : 8
@@ -103,6 +124,17 @@ function* pseudo(pos, c, from, info) {
     const step = function* (to) {
       if (edge(to)) for (const promo of PROMOTIONS) yield move(to, { promo })
       else yield move(to)
+    }
+    if (pos.fx.some(f=>f.pid===id && f.kind==='glide')) for (const d of [-1,1]) {
+      for (let j=1;j<=2;j++) {
+        const s=offset(from,d*j,0)
+        if (s<0||at[s]) break
+        yield move(s)
+      }
+    }
+    if (!bound && pos.fx.some(f=>f.pid===id && f.kind==='reverse')) for (const x of [-1,1]) {
+      const s=offset(from,x,-dir)
+      if (s>=0 && !edge(s) && at[s] && fits(s)) yield move(s)
     }
     if (!inside(f0, r0 + dir)) return
     const one = from + 8 * dir
@@ -139,7 +171,7 @@ function* pseudo(pos, c, from, info) {
   }
   const row = c === 'w' ? 0 : 56
   if (t !== 'k' || from !== row + 4) return
-  const calm = list => list.every(f => !isAttacked(info.eff, row + f, other(c)))
+  const calm = list => list.every(f => !attacked(pos,info.eff, row + f, other(c)))
   for (const [side, empty, safe, to] of [['k', [5, 6], [4, 5, 6], 6], ['q', [1, 2, 3], [4, 3, 2], 2]]) {
     const right = make(c, side), rook = pos.rook[right]
     if (!pos.rights.includes(right) || info.still.has(rook) || (side === 'q' && info.heavy.has(rook))) continue
@@ -156,11 +188,18 @@ function* moves(pos, c) {
     const id = pos.at[from]
     if (!id || pos.pc[id].c !== c || info.still.has(id)) continue
     for (const m of pseudo(pos, c, from, info)) {
+      if (pos.ban===m.str || !allowedStep(pos,c,id,from,m.to,m.cap) ||
+        (m.exit!==undefined && !allowedStep(pos,c,id,m.to,m.exit,false))) continue
+      if (m.castle) {
+        const d=m.castle==='k'?1:-1, rook=from+(d===1?3:-4)
+        if (!allowedStep(pos,c,id,from,from+d,false) || !allowedStep(pos,c,pos.at[rook],rook,from+d,false)) continue
+      }
       const to = dest(m), me = b[from], hit = b[to], gone = m.ep ? pos.at.indexOf(m.cap) : -1, pawn = b[gone]
       b[from] = null
       if (gone >= 0) b[gone] = null
       b[to] = me
-      const bad = threatened(b, c)
+      const bad = threatened(b, c, pos) || (pos.fx.some(f=>f.release===c) &&
+        inCheck(released(doMove(pos,m),c),c))
       b[to] = hit
       if (gone >= 0) b[gone] = pawn
       b[from] = me
@@ -202,10 +241,12 @@ function endTurn(base, pos, c, led, { m = null, cap = null, mid = base } = {}) {
     if (f.kind !== 'forecast' || f.of !== c || pos.pc[f.pid].fate || uniq(where(f.pid)).length === 1) continue
     fx.push({ eid: `${f.owner}${led.played[f.owner]}freeze`, kind: 'freeze', owner: f.owner, of: c, until: led.played[c] + 1, pid: f.pid })
   }
-  return {
+  const q = {
     ...pos, turn: other(c), fx, cap, half: pos.half + 1,
     ep: m?.dbl ? { sq: (m.from + m.to) / 2, id: m.id } : null
   }
+  delete q.ban
+  return resolveRules(base,q,c,led,m)
 }
 const passed = (led, c) => ({ ...led, played: { ...led.played, [c]: led.played[c] + 1 } })
 const closed = (S, base, pos, m, mid) => endTurn(base, pos, base.turn, passed(S.led, base.turn), { m, mid })
@@ -227,7 +268,7 @@ const spot = (pos, s) => LETTER[pos.pc[pos.at[s]].t] + name(s)
 // list(S) → варианты { k: выборы до обычного хода, pos: позиция после них, then: кто может ходить | null, … }.
 const foesOf = (pos, c, types) => own(pos, other(c), types)
 const own = (pos, c, types) => pos.at.flatMap((id, s) => (id && pos.pc[id].c === c && types.includes(pos.pc[id].t) ? [{ s, id }] : []))
-const free = (pos, s) => !pos.at[s]
+const free = (pos, s) => !pos.at[s] && !zoneAt(pos,s,'shelter') && !zoneAt(pos,s,'wall')
 const stuck = (pos, id) => look(pos).still.has(id)
 const letter = (pos, s) => look(pos).eff[s]
 const CELLS = Array.from({ length: 64 }, (_, i) => i)
@@ -258,7 +299,7 @@ function jumps(S, grab) {
     for (const [df, dr] of PIECES[pos.pc[id].t].slides) {
       let f = fileOf(s) + df, r = rankOf(s) + dr
       while (inside(f, r) && free(pos, sq(f, r))) { f += df; r += dr }
-      if (!inside(f, r) || !inside(f + df, r + dr) || pos.pc[pos.at[sq(f, r)]].t === 'k') continue
+      if (!inside(f, r) || !inside(f + df, r + dr) || !pos.at[sq(f, r)] || pos.pc[pos.at[sq(f, r)]].t === 'k') continue
       const to = sq(f + df, r + dr), hit = pos.at[to]
       if (grab ? !hit || pos.pc[hit].c === c || pos.pc[hit].t === 'k' : hit) continue
       if (!probe(pos, c, [[s, null], [to, letter(pos, s)]]).safe) continue
@@ -286,7 +327,7 @@ const rewind = (S, c) => {
   return i >= 0 && !S.line.slice(i).some(x => x.star) ? i : -1
 }
 // Вторая доска: только расстановка, права и очередь.
-const branch = pos => ({ ...pos, fx: [], cap: null })
+const branch = pos => ({ ...pos, fx: [], cap: null, ban:null, tempo:{} })
 const mined = pos => pos.fx.some(f => f.kind === 'mine')
 // Во время развилки умения отключены, поэтому и проход через ворота не годится.
 const forkable = (pos, m) => m.exit === undefined && !m.castle && !m.ep && !m.promo && !(m.cap && pos.pc[m.cap].o === 'p' && mined(pos))
@@ -431,83 +472,468 @@ const POWERS = {
   ]
 }
 
-// Дополнительные наборы используют тот же список выборов, что и исходные восемь.
-function extraPower(p) {
-  if (p.effect) return {
-    say: [p.effect === 'field' ? 'Выберите нижний левый угол квадрата' : 'Выберите фигуру соперника', OPEN.say],
-    calm: true,
-    list(S) {
-      if (p.effect === 'field') return marks(S, CELLS.filter(s => fileOf(s)<7 && rankOf(s)<7).map(s=>({s})), 'field', p.len, sq=>({sq}))
-      const targets = foesOf(S.pos, S.pos.turn, p.types).filter(({id}) => !S.pos.fx.some(f=>f.pid===id && f.kind===p.effect))
-      return marks(S, targets, p.effect, p.len, (s,pid)=>({pid}))
+// Дополнительные правила. Сначала получаем все цели из одного снимка, затем
+// перемещаем их одновременно. У занятого назначения нет приоритета по ID.
+function batch(pos, pairs) {
+  const valid = pairs.filter(([id,to]) => id && !stuck(pos,id) && pos.pc[id].t !== 'k' &&
+    to >= 0 && to < 64 && free(pos,to) && !(pos.pc[id].t === 'p' && edge(to)))
+  const distinct = valid.filter(([,to]) => valid.filter(x => x[1] === to).length === 1)
+  return distinct.length ? relocate(pos,...distinct) : null
+}
+function createPawns(pos,c,cells) {
+  if (!cells.length) return null
+  const q = edit(pos)
+  let id = Math.max(...Object.keys(q.pc).map(Number))
+  for (const s of cells) {
+    q.at[s] = ++id
+    q.pc[id] = { c,t:'p',o:'p',home:s,last:null,moved:true,fate:null,created:true }
+  }
+  q.half = -1
+  return q
+}
+const boxCells = (s,n) => CELLS.filter(t => fileOf(t)>=fileOf(s) && rankOf(t)>=rankOf(s) &&
+  fileOf(t)<fileOf(s)+n && rankOf(t)<rankOf(s)+n)
+const offset = (s,x,y) => inside(fileOf(s)+x,rankOf(s)+y) ? s+x+8*y : -1
+const ray = (a,b) => {
+  const x=fileOf(b)-fileOf(a), y=rankOf(b)-rankOf(a)
+  if (a===b || (x && y && Math.abs(x)!==Math.abs(y))) return null
+  const d=Math.sign(x)+8*Math.sign(y)
+  return Array.from({length:gap(a,b)-1},(_,i)=>a+(i+1)*d)
+}
+const penalty = new Set(['weight','freeze','anchor','silence','border','order','vertical','straight','forecast'])
+const openZone = f => f.cells && !f.concealed && f.kind!=='shelter' || ['gates','field'].includes(f.kind)
+const zoneAt = (pos,s,kind) => pos.fx.some(f=>f.kind===kind && f.cells.includes(s))
+// Позиция после снятия краткосрочной геометрии и возврата укрытых фигур.
+function released(pos,c) {
+  let q={...pos,fx:pos.fx.filter(f=>f.release!==c)}
+  for (const f of pos.fx) if (f.kind==='shelter' && f.release===c && !q.at[f.cells[0]])
+    q=revive(q,f.pid,f.cells[0])
+  return q
+}
+function addRule(S,q,kind,of,len,data) {
+  const r=mark(S,q,kind,of,len,data)
+  const f=r.fx.at(-1)
+  f.eid+='.'+q.fx.length
+  if (['mimic','shelter','wall'].includes(kind) && len<=(of===S.pos.turn?0:1)) f.release=of
+  return r
+}
+function extraList(S,key,i) {
+  const {pos,led}=S, c=pos.turn, enemy=other(c), dir=c==='w'?8:-8
+  const id=key+i, out=[], us=types=>own(pos,c,types), them=types=>own(pos,enemy,types)
+  const mobile=types=>us(types).filter(a=>!stuck(pos,a.id))
+  const vacant=CELLS.filter(s=>free(pos,s))
+  const empty=s=>s>=0 && s<64 && free(pos,s)
+  const tag=(q,kind,pid,of,len,data={})=>addRule(S,q,kind,of,len,{pid,...data})
+  const zone=(s,cells,kind,len,then=false)=>{
+    if (cells.length) offer([s],addRule(S,pos,kind,enemy,len,{cells,concealed:id==='web1'}),then,id==='web1'?{note:'Нить поставлена'}:{})
+  }
+  function offer(k,q,then=false,more={}) {
+    if (!q || inCheck(q,c) || (!then && q.fx.some(f=>f.release===c) && inCheck(released(q,c),c))) return
+    if (!more.undo && !allowedTransition(pos,q,c,id==='bubble2'||id==='spin2')) return
+    const fits=typeof then==='function'?then:()=>true
+    if (then && (inCheck(q,enemy) || !some(q,c,fits))) return
+    out.push({k,pos:q,span:[k[0],k.at(-1)],note:k.map(name).join(' · '),...(then && {then:fits}),...more})
+  }
+  function strike(a,b,to=b.s,clean=false) {
+    if (!clean && look(pos).fields.some(f=>f.of===c && inField(f,a.s))) return
+    const q=edit(pos)
+    if (clean) q.fx=q.fx.filter(f=>f.pid!==a.id || !penalty.has(f.kind))
+    take(q,b.id)
+    shiftTo(q,a.id,to)
+    if (q.pc[a.id].t==='p' && edge(to)) q.pc[a.id].t='q'
+    offer(to===b.s?[a.s,to]:[a.s,b.s,to],fixRights(q),false,{cap:{id:a.id,from:a.s,to,cap:b.id}})
+  }
+  const adjacent=s=>CELLS.filter(t=>gap(t,s)===1)
+  const home=s=>c==='w'?rankOf(s)<4:rankOf(s)>3
+  switch(id) {
+    case 'precision0': case 'speed0': case 'spin0': case 'bubble0': case 'void1': {
+      for (const a of mobile(id==='precision0'?'n':id==='void1'?'b':'p')) for (const to of vacant) {
+        const d=to-a.s
+        const ok=id==='void1'?Math.abs(fileOf(to)-fileOf(a.s))===Math.abs(rankOf(to)-rankOf(a.s)):
+          id==='speed0'?d===dir:id==='bubble0'?d/dir>0 && d/dir<=3 && Number.isInteger(d/dir) && ray(a.s,to).every(empty):
+          Math.abs(d)===1 && rankOf(to)===rankOf(a.s)
+        if (ok && (pos.pc[a.id].t!=='p'||!edge(to))) offer([a.s,to],relocate(pos,[a.id,to]),
+          id==='precision0'||id==='speed0'?m=>m.id!==a.id:false)
+      }
+      break
+    }
+    case 'precision1': case 'blade0': case 'pack0': case 'spin1': case 'spin2': case 'bubble2': {
+      if (id==='spin1') {
+        const anchors=us('p').filter(a=>rankOf(a.s)===(c==='w'?6:1))
+        for (const a of mobile('nbrq')) for (const to of vacant)
+          if (anchors.some(b=>gap(to,b.s)===1)) offer([a.s,to],relocate(pos,[a.id,to]))
+      }
+      const types=id==='pack0'||id==='spin1'?'p':id==='spin2'?'r':'b'
+      for (const a of (id==='bubble2'?us(types):mobile(types))) {
+        if (id==='spin1' && home(a.s)) continue
+        for (const b of them('pnbrq')) {
+          const x=Math.abs(fileOf(b.s)-fileOf(a.s)), y=Math.abs(rankOf(b.s)-rankOf(a.s))
+          const line=ray(a.s,b.s)
+          if (id==='spin2'||id==='bubble2') {
+            if (!line || (id==='spin2'?x*y!==0:x!==y)) continue
+            const blockers=line.filter(s=>!empty(s))
+            if (blockers.length!==1 || pos.pc[pos.at[blockers[0]]]?.t==='k' || zoneAt(pos,blockers[0],'shelter')) continue
+          } else if (!(id==='precision1'?x+y===1:id==='pack0'?x===1&&!y:
+            id==='spin1'?x===2 && rankOf(b.s)-rankOf(a.s)===2*Math.sign(dir):!x&&y===2&&empty((a.s+b.s)/2))) continue
+          strike(a,b,b.s,id==='bubble2')
+        }
+        if (id==='blade0') for (const d of [-8,8]) if (empty(a.s+d)&&empty(a.s+2*d)) offer([a.s,a.s+2*d],relocate(pos,[a.id,a.s+2*d]))
+      }
+      break
+    }
+    case 'precision2':
+      for (const m of legal(pos,c)) if (m.cap && 'nb'.includes(m.t)) {
+        const mid=doMove(pos,m)
+        if (inCheck(mid,enemy)) continue
+        for (const t of adjacent(m.to)) if (free(mid,t)) strike({s:m.from,id:m.id},{s:m.to,id:m.cap},t)
+      }
+      break
+    case 'shelter0': case 'blade1':
+      for (const a of mobile(id==='shelter0'?'b':'n')) for (const b of mobile('p'))
+        if (gap(a.s,b.s)===1 && !edge(a.s)) offer([a.s,b.s],relocate(pos,[a.id,b.s],[b.id,a.s]))
+      break
+    case 'blade2': case 'pack1': case 'bloom1':
+      for (const a of mobile(id==='blade2'?'r':'p')) if (!look(pos).as.has(a.id))
+        offer([a.s],tag(pos,id==='blade2'?'armor':id==='pack1'?'beast':'reverse',a.id,c,i===1&&key==='bloom'?0:1),true)
+      break
+    case 'flame0': case 'web0': case 'web1': case 'haze0':
+      for (const s of vacant) zone(s,[s],key==='flame'?'fire':key==='haze'?'spore':'web',key==='flame'?1:i+2,true)
+      break
+    case 'flame1':
+      for (const s of CELLS) zone(s,PIECES.r.slides.map(([x,y])=>offset(s,x,y)).filter(empty),'fire',2)
+      break
+    case 'flame2':
+      for (const s of vacant) if (fileOf(s)<=5 && empty(s+1)&&empty(s+2)) zone(s,[s,s+1,s+2],'wall',2)
+      break
+    case 'haze1': case 'haze2':
+      for (const s of CELLS) {
+        const cells=boxCells(s,i+1)
+        if (cells.length===(i+1)**2) zone(s,cells,i===1?'cloud':'quarantine',i===1?3:2,i===2)
+      }
+      break
+    case 'void0':
+      for (const a of mobile('n')) {
+        const q=edit(pos)
+        q.at[a.s]=0
+        q.pc[a.id]={...q.pc[a.id],fate:'hidden'}
+        offer([a.s],addRule(S,q,'shelter',enemy,1,{pid:a.id,cells:[a.s]}))
+      }
+      break
+    case 'void2':
+      for (const a of mobile('b')) for (const b of them('r')) if (Math.abs(fileOf(a.s)-fileOf(b.s))===Math.abs(rankOf(a.s)-rankOf(b.s))) {
+        const q=edit(pos)
+        take(q,a.id,'sacrificed'); take(q,b.id)
+        offer([a.s,b.s],fixRights(q))
+      }
+      break
+    case 'script0': case 'script1': case 'disc0':
+      for (const a of them(key==='disc'?'q':i?'pnbrq':'nb'))
+        offer([a.s],tag(pos,key==='disc'?'straight':i?'border':'silence',a.id,enemy,i+1),true)
+      break
+    case 'script2':
+      for (const a of them('pnbrq')) for (const b of adjacent(a.s)) for (const d of adjacent(a.s))
+        if (b!==d) offer([a.s,b,d],tag(pos,'order',a.id,enemy,2,{points:[b,d]}),true)
+      break
+    case 'bloom0':
+      for (const s of vacant) if (rankOf(s)===(c==='w'?1:6)) offer([s],createPawns(pos,c,[s]))
+      break
+    case 'bloom2':
+      for (const a of us('p')) if (home(a.s))
+        offer([a.s],createPawns(pos,c,[-1,1].map(x=>offset(a.s,x,0)).filter(empty)))
+      break
+    case 'zero0':
+      for (const a of us('pnbrq')) {
+        const fx=pos.fx.filter(f=>f.pid!==a.id || !penalty.has(f.kind))
+        if (fx.length!==pos.fx.length) offer([a.s],{...pos,fx},true)
+      }
+      break
+    case 'zero1': {
+      const fx=pos.fx.filter(f=>!openZone(f))
+      if (fx.length!==pos.fx.length) offer([kingSq(pos,c)],{...pos,fx})
+      break
+    }
+    case 'zero2': {
+      const last=S.line.at(-1)
+      if (!last?.ordinary || last.c!==enemy || last.star || S.side || S.gift || pos.ban || last.pos.ban) break
+      const q={...last.pos,fx:alive(last.pos.fx,led),ban:last.mv}
+      if (some(q,enemy) && !inCheck(q,c) && !last.pos.fx.some(f=>f.kind==='shelter' && !q.fx.some(g=>g.eid===f.eid))) offer([parseSq(last.mv.slice(2,4))],q,false,{undo:true})
+      break
+    }
+    case 'thread0':
+      for (const a of mobile('r')) for (const [x,y] of PIECES.r.slides) {
+        const behind=offset(a.s,-x,-y), to=offset(a.s,x,y)
+        const pawn=mobile('p').find(b=>b.s===behind)
+        if (pawn && empty(to) && !edge(a.s)) offer([a.s,to],relocate(pos,[a.id,to],[pawn.id,a.s]))
+      }
+      break
+    case 'thread1':
+      for (const a of mobile('b')) for (const b of us('r')) {
+        const line=ray(a.s,b.s)
+        if (line?.length && line.every(empty)) offer([a.s,b.s],relocate(pos,[a.id,line.at(-1)]))
+      }
+      break
+    case 'thread2': {
+      const team=mobile('nbr')
+      for (const a of team) for (const b of team) for (const d of team)
+        if (new Set([a.id,b.id,d.id]).size===3 && new Set([a,b,d].map(x=>pos.pc[x.id].t)).size>1)
+          offer([a.s,b.s,d.s],relocate(pos,[a.id,b.s],[b.id,d.s],[d.id,a.s]))
+      break
+    }
+    case 'disc1':
+      for (const b of them('nb')) for (const a of mobile('p')) if (!look(pos).as.has(a.id))
+        offer([b.s,a.s],tag(pos,'mimic',a.id,c,0,{as:pos.pc[b.id].t}),m=>m.id===a.id)
+      break
+    case 'disc2':
+      for (const a of mobile('r')) for (const b of them('n')) {
+        const first=tag(pos,'mimic',a.id,enemy,1,{as:'n'})
+        offer([a.s,b.s],tag(first,'mimic',b.id,enemy,1,{as:'r'}),true)
+      }
+      break
+    case 'bubble1':
+      for (const b of them('r')) for (const a of mobile('p'))
+        offer([b.s,a.s],tag(tag(pos,'vertical',b.id,enemy,1),'glide',a.id,c,0),m=>m.id===a.id && rankOf(m.from)===rankOf(m.to))
+      break
+    case 'repel0': case 'magnet0':
+      for (const a of them('p')) for (const b of us('r')) {
+        const line=ray(a.s,b.s)
+        if (!line || !line.every(empty)) continue
+        const push=id==='repel0'
+        if (push?gap(a.s,b.s)!==1:rankOf(a.s)!==rankOf(b.s)||!line.length) continue
+        const to=push?offset(a.s,fileOf(a.s)-fileOf(b.s),rankOf(a.s)-rankOf(b.s)):line[0]
+        if (empty(to)) offer([a.s,to],batch(pos,[[a.id,to]]))
+      }
+      break
+    case 'repel1': case 'magnet1': case 'magnet2':
+      for (const s of (i===2?them('pnbrqk').map(a=>a.s):vacant)) {
+        const pairs=[]
+        for (const [x,y] of PIECES.k.leaps) {
+          const src=offset(s,x*i,y*i), pid=pos.at[src]
+          if (!pid || (i===2 && pos.pc[pid].c!==enemy)) continue
+          const to=i===2?offset(s,x,y):key==='repel'?offset(s,2*x,2*y):offset(s,y,-x)
+          pairs.push([pid,to])
+        }
+        offer([s],batch(pos,pairs))
+      }
+      break
+    case 'repel2':
+      offer([kingSq(pos,c)],batch(pos,own(pos,'w','p').map(a=>[a.id,a.s-8]).concat(own(pos,'b','p').map(a=>[a.id,a.s+8]))))
+      break
+    case 'speed1':
+      if (!inCheck(pos,c)) offer([kingSq(pos,c)],{...pos,tempo:{...pos.tempo,[c]:2}})
+      break
+    case 'shelter1': {
+      const claim=pos.fx.find(f=>f.kind==='claim' && f.owner===c)
+      if (claim) {
+        const s=pos.at.indexOf(claim.pid)
+        if (s>=0 && pos.pc[claim.pid].t==='p' && pos.pc[claim.saved].fate==='captured') {
+          const q=edit(pos)
+          take(q,claim.pid,'sacrificed')
+          offer([s],revive(q,claim.saved,s))
+        }
+      } else for (const a of us('nb')) for (const b of us('p'))
+        offer([a.s,b.s],tag(pos,'insurance',a.id,enemy,2,{donor:b.id}),true)
+      break
+    }
+    case 'shelter2': {
+      const team=mobile('pnbrq').filter(a=>{
+        const p=pos.pc[a.id]
+        return !p.created && p.o===p.t && empty(p.home)
+      })
+      for (const a of team) for (const b of team) if (a.id!==b.id)
+        offer([a.s,b.s],batch(pos,[a,b].map(x=>[x.id,pos.pc[x.id].home])))
+      break
+    }
+    case 'calamity0': case 'calamity1':
+      for (const a of us(i?'r':'pnbrq')) offer([a.s],tag(pos,i?'pursuit':'warning',a.id,enemy,i+1),true)
+      break
+    case 'calamity2': {
+      const cap=pos.cap, last=S.line.at(-1)
+      if (!cap || !last?.ordinary || pos.pc[cap.id].t!=='q' || pos.pc[cap.by].t==='k') break
+      const to=last.pos.at.indexOf(cap.by)
+      if (empty(to)) offer([cap.sq],batch(pos,[[cap.by,to]]),true)
+      break
     }
   }
-  if (p.as) return {
-    say: ['Выберите свою пешку'],
-    list({pos, ...rest}) {
-      const c = pos.turn
-      return own(pos,c,'p').filter(({id})=>!look(pos).as.has(id) && !stuck(pos,id)).map(({s,id})=>({
-        k:[s], pos:mark({...rest,pos},pos,'double',c,p.len,{pid:id,as:p.as}), span:[s,s], note:name(s)
-      })).filter(e=>!inCheck(e.pos,c))
+  return out
+}
+// Проверки одни и те же для обычного хода, переноса и перестановки.
+function allowedStep(pos,c,id,from,to,cap) {
+  const piece=pos.pc[id]
+  if (!pos.fx.length) return true
+  for (const f of pos.fx) {
+    if (f.cells) {
+      if (f.kind==='wall' && (f.cells.includes(to) || ray(from,to)?.some(s=>f.cells.includes(s)))) return false
+      if (f.kind==='shelter' && f.cells.includes(to)) return false
+      if (f.kind==='fire' && f.of===piece.c && f.cells.includes(to)) return false
+      if (f.kind==='quarantine' && piece.t!=='k' && f.cells.includes(to) && !f.cells.includes(from)) return false
+    }
+    if (f.pid!==id) continue
+    if (f.kind==='silence' && cap) return false
+    if (f.kind==='border' && (rankOf(from)<4)!==(rankOf(to)<4)) return false
+    if (f.kind==='order' && !f.points.some(s=>gap(s,to)<=1)) return false
+    if (f.kind==='vertical' && rankOf(from)===rankOf(to)) return false
+    if (f.kind==='straight' && rankOf(from)!==rankOf(to) && fileOf(from)!==fileOf(to)) return false
+  }
+  return true
+}
+function allowedTransition(pos,q,c,ignoreWall=false) {
+  if (!pos.fx.length) return true
+  return q.at.every((id,to)=>{
+    if (!id || id===pos.at[to]) return true
+    const from=pos.at.indexOf(id)
+    if (from<0) return !pos.fx.some(f=>f.cells?.includes(to) && (f.kind==="quarantine" || f.kind==="fire" && f.of===c))
+    const rules=ignoreWall?{...pos,fx:pos.fx.filter(f=>f.kind!=='wall' && !(pos.pc[id].t==='b' && f.pid===id && penalty.has(f.kind)))}:pos
+    return allowedStep(rules,c,id,from,to,pos.at[to] && q.pc[pos.at[to]].fate)
+  })
+}
+function attacksFrom(pos,s,target) {
+  const ch=letter(pos,s)
+  if (!ch) return false
+  const dx=fileOf(target)-fileOf(s), dy=rankOf(target)-rankOf(s)
+  const type=ch.toLowerCase(), def=PIECES[type]
+  if (type==='p') return Math.abs(dx)===1 && dy===(ch==='P'?1:-1)
+  if (def?.leaps?.some(([x,y])=>x===dx&&y===dy)) return true
+  return !!def?.slides?.some(([x,y])=>x===Math.sign(dx)&&y===Math.sign(dy)) &&
+    !!ray(s,target)?.every(t=>!pos.at[t]&&!zoneAt(pos,t,'wall'))
+}
+// Эффекты читают исходный снимок и результат. В историю попадают только данные.
+function resolveRules(base,q,c,led,m) {
+  const foe=other(c), next=q.turn
+  const pending=[], gone=new Set()
+  const attach=(f,pid,kind,extra={})=>{
+    if (!pid || q.pc[pid].t==='k' || q.pc[pid].fate) return
+    const of=q.pc[pid].c
+    pending.push({kind,pid,of,owner:f.owner,until:led.played[of]+1,eid:f.eid+'-'+kind+pid,...extra})
+  }
+  const active=new Map(q.fx.map(f=>[f.eid,
+    ['mimic','wall','shelter'].includes(f.kind) && f.until===led.played[f.of]+1 ? {...f,release:f.of} : f]))
+  const update=(f,patch)=>{ if(active.has(f.eid)) active.set(f.eid,{...f,...patch}) }
+  for (const f of base.fx) {
+    if (f.kind==='shelter' && f.of===c && !active.has(f.eid) && !q.at[f.cells[0]])
+      q=revive(q,f.pid,f.cells[0])
+    if (f.kind==='armor' && f.of===c && !active.has(f.eid)) attach(f,f.pid,'freeze')
+    if (f.kind==='cloud') {
+      const now=f.cells.map(s=>q.at[s]).filter(id=>id && q.pc[id].c===c && q.pc[id].t!=='k')
+      for (const pid of now) if (f.exposed?.[c]?.includes(pid)) gone.add(pid)
+      update(f,{exposed:{...f.exposed,[c]:now}})
+    }
+    if (f.of!==c) continue
+    if (f.kind==='spore'||f.kind==='web') {
+      const cells=[]
+      for (const s of f.cells) {
+        const pid=q.at[s]
+        if (pid && (f.kind==='spore'||pid!==base.at[s]) && q.pc[pid].c===c && q.pc[pid].t!=='k') {
+          attach(f,pid,f.kind==='web'?'freeze':'silence')
+          if (f.kind==='web') continue
+        }
+        cells.push(s)
+      }
+      if (!cells.length) active.delete(f.eid)
+      else update(f,{cells})
+    }
+    if (f.kind==='warning' && q.pc[f.pid]?.fate==='captured') {
+      const by=m?.cap===f.pid?m.id:q.at[base.at.indexOf(f.pid)]
+      if (q.pc[by]?.c===c) attach(f,by,'freeze')
+    }
+    if (f.kind==='insurance' && q.pc[f.pid]?.fate==='captured' && q.pc[f.donor]?.t==='p')
+      attach(f,f.donor,'claim',{saved:f.pid})
+    if (f.kind==='pursuit' && !q.pc[f.pid].fate) {
+      const target=q.at.indexOf(f.pid)
+      const now=own(q,c,'pnbrq').filter(a=>attacksFrom(q,a.s,target)).map(a=>a.id)
+      for (const pid of now) if (f.attackers?.includes(pid)) attach(f,pid,'silence')
+      update(f,{attackers:now})
     }
   }
-  const enemy = ['push','pull','enemy'].includes(p.mode)
-  return {
-    say: [enemy ? 'Выберите фигуру соперника' : 'Выберите свою фигуру', p.partner ? 'Выберите вторую фигуру' : 'Выберите поле назначения', 'Сходите другой фигурой'],
-    list(S) {
-      const {pos} = S, c = pos.turn, out = []
-      for (const {s,id} of own(pos,enemy?other(c):c,p.types)) {
-        const a = pos.pc[id]
-        if (stuck(pos,id)) continue
-        for (const to of CELLS) {
-          if (to===s || (a.t==='p' && edge(to))) continue
-          const hit = pos.at[to], b = pos.pc[hit]
-          if (p.partner) {
-            if (!hit || b.c!==c || !p.partner.includes(b.t) || b.t===a.t || gap(s,to)>p.radius ||
-              stuck(pos,hit) || (b.t==='p' && edge(s))) continue
-            const q = relocate(pos,[id,to],[hit,s])
-            if (!inCheck(q,c)) out.push({k:[s,to],pos:q,span:[s,to],note:spot(pos,s)+' ↔ '+spot(pos,to)})
-            continue
-          }
-          const dx=fileOf(to)-fileOf(s), dy=rankOf(to)-rankOf(s)
-          if (!p.test(Math.abs(dx), c==='w'?dy:-dy)) continue
-          if (hit && (enemy || b.c===c || b.t==='k' || ['quiet','before'].includes(p.mode) ||
-            look(pos).fields.some(f=>f.of===c && inField(f,s)))) continue
-          if (!hit && p.mode==='hit') continue
-          const df=Math.sign(dx), dr=Math.sign(dy), stride=df+8*dr
-          if (!p.jump) {
-            let blocked=false
-            for (let j=1;j<gap(s,to);j++) if (pos.at[s+j*stride]) { blocked=true; break }
-            if (blocked) continue
-          }
-          if (p.mode==='push' || p.mode==='pull') {
-            const push=p.mode==='push', start=push?s:to, dir=push?-1:1
-            let x=fileOf(start)+df*dir, y=rankOf(start)+dr*dir
-            if (p.mode==='pull' && !p.star) {
-              while (inside(x,y) && free(pos,sq(x,y))) { x+=df; y+=dr }
-            }
-            const source=inside(x,y) && pos.pc[pos.at[sq(x,y)]]
-            if (!source || source.c!==c || source.t==='k' || (p.types==='p' && source.t!=='r')) continue
-          }
-          if (p.mode==='before') {
-            const e=before(S,id,s,to,m=>m.id!==id)
-            if (e) out.push(e)
-          } else if (!hit) {
-            const e=slide(S,id,s,to)
-            if (e) out.push(e)
-          } else {
-            const q=edit(pos)
-            take(q,hit)
-            shiftTo(q,id,to)
-            if (!inCheck(q,c)) out.push({k:[s,to],pos:fixRights(q),cap:{id,from:s,to,cap:hit},span:[s,to],note:spot(pos,s)+'×'+name(to)})
-          }
+  q={...q,fx:[...active.values(),...pending]}
+  if (gone.size) {
+    const dead=edit(q)
+    for (const id of gone) take(dead,id)
+    if (!inCheck(dead,c)) q=fixRights({...dead,half:0,ep:gone.has(dead.ep?.id)?null:dead.ep})
+  }
+  if (q.tempo?.[next] && !inCheck(q,next)) q.tempo={...q.tempo,[next]:Math.min(3,q.tempo[next]+1)}
+  if (m?.promo || (!m && Object.values(q.pc).some(p=>p.c===c&&p.o==='p'&&p.t!=='p')))
+    q.evolved={...q.evolved,[c]:true}
+  return q
+}
+export function spinAct(pos,c) {
+  if (pos.evolved?.[c]) return 4
+  const ranks=own(pos,c,'p').map(a=>c==='w'?rankOf(a.s):7-rankOf(a.s))
+  return ranks.includes(6)?3:ranks.some(r=>r>=4)?2:1
+}
+const prompts={
+  zero2:['Выберите конечную клетку отменяемого хода'], speed1:['Выберите своего короля, чтобы накопить темп'],
+  zero1:['Выберите короля для сброса зон'],repel2:['Выберите своего короля для инверсии'],
+  shelter1:['Выберите лёгкую фигуру или пешку для выплаты','Выберите пешку для страховки',OPEN.say],
+  disc1:['Выберите чужого коня или слона','Выберите пешку','Сходите этой пешкой'],
+  bubble1:['Выберите чужую ладью','Выберите пешку','Сдвиньте пешку вбок'],
+  speed2:['Выберите первую пешку ряда',OPEN.say],thread2:['Первая фигура','Вторая фигура','Третья фигура'],
+  script2:['Выберите фигуру соперника','Первое поле','Второе поле',OPEN.say],
+  precision2:['Выберите коня или слона','Выберите жертву','Поле отступления'],
+  haze1:['Выберите нижний левый угол облака'],haze2:['Выберите нижний левый угол карантина',OPEN.say]
+}
+// Последовательность выбора не влияет на результат. При двух или трёх
+// жетонах игрок сам решает, сколько пешек сдвинуть до обычного хода.
+function teamNode(S,k,tempo) {
+  const {pos}=S, c=pos.turn, dir=c==='w'?8:-8
+  const limit=tempo?pos.tempo?.[c]??0:3
+  const pawns=own(pos,c,'p').filter(({id,s})=>!stuck(pos,id) && !edge(s+dir) && free(pos,s+dir))
+  const max=Math.min(limit,pawns.length)
+  if (!max) return null
+  const choices=memo(S,'march',()=>{
+    const options=[]
+    function collect(start,group) {
+      if (group.length) {
+        const q=batch(pos,group.map(a=>[a.id,a.s+dir]))
+        if (q && allowedTransition(pos,q,c) && !inCheck(q,c) &&
+            (tempo ? !inCheck(q,other(c)) && some(q,c) : !inCheck(released(q,c),c))) {
+          if (tempo) q.tempo={...pos.tempo,[c]:limit-group.length}
+          options.push({cells:group.map(a=>a.s),q})
         }
       }
-      return out
+      if (group.length<max) for (let j=start;j<pawns.length;j++) collect(j+1,[...group,pawns[j]])
     }
+    collect(0,[])
+    return options
+  })
+  const chosen=k.filter(Number.isInteger)
+  const rest=choices.filter(x=>chosen.every(s=>x.cells.includes(s)))
+  const now=rest.find(x=>x.cells.length===chosen.length)
+  const more=uniq(rest.flatMap(x=>x.cells.filter(s=>!chosen.includes(s))))
+  const text=chosen.map(s=>name(s)+'–'+name(s+dir)).join(', ')
+  if (tempo && now && (k.includes('n') || !more.length)) {
+    const m=typeof k.at(-1)==='string' && k.at(-1)!=='n' ? find(now.q,c,k.at(-1)) : null
+    if (!m) return {view:{say:'Сделайте обычный ход',pos:now.q,mv:legal(now.q,c)}}
+    return {view:{say:DONE,pos:now.q,done:true},raw:{pos:doMove(now.q,m),mid:now.q,m,note:text+', '+san(now.q,m)}}
   }
+  if (!more.length && !now) return null
+  const view={say:'Выберите пешки · '+chosen.length+' из '+max,pos:now?.q??pos}
+  if (more.length) view.sq=more
+  if (tempo && now) view.opt=[{v:'n',label:'Перейти к обычному ходу'}]
+  if (!tempo && now) {
+    if (more.length) view.end=true
+    else Object.assign(view,{say:DONE,done:true})
+    return {view,raw:{pos:now.q,note:text,span:[chosen[0],chosen.at(-1)+dir]}}
+  }
+  return {view}
 }
-for (const [key,set] of Object.entries(EXTRA)) POWERS[key]=set.powers.map(extraPower)
+function webNode(S,k) {
+  const c=S.pos.turn
+  const sqs=CELLS.filter(s=>free(S.pos,s) && (c==='w'?rankOf(s)<6:rankOf(s)>1) && !k.includes(s))
+  if (k.length<3) return sqs.length+k.length>=3 ? {view:{say:'Выберите поле сети '+(k.length+1)+' из 3',pos:S.pos,sq:sqs}} : null
+  const pos=addRule(S,S.pos,'web',other(c),4,{cells:k.slice(),concealed:true})
+  return {view:{pos,done:true,say:DONE},raw:{pos,note:'Нити поставлены',span:[null,null]}}
+}
+for (const [key,set] of Object.entries(EXTRA)) POWERS[key]=set.powers.map((spec,i)=>{
+  const id=key+i
+  if (id==='speed2'||id==='pack2') return {node:(S,k)=>teamNode(S,k,key==='speed'),why:S=>id==='speed2'&&!S.pos.tempo?.[S.pos.turn]?'Сначала накопите темп':null}
+  if (id==='web2') return {node:webNode,calm:true}
+  return {
+    say:prompts[id]??['Выберите цель',spec.kind==='before'&&id!=='disc2'?OPEN.say:'Выберите второе поле',OPEN.say],
+    list:S=>extraList(S,key,i),
+    why:S=>id==='spin1' && spinAct(S.pos,S.pos.turn)<2?'Сначала перейдите центр':
+      id==='spin2' && !S.pos.evolved?.[S.pos.turn]?'Сначала превратите пешку':null
+  }
+})
 
 // До трёх шагов одной фигурой: дерево неглубокое, поэтому идём по выбранному пути, а не по полному списку.
 function longPause(S, k) {
@@ -567,9 +993,11 @@ function memo(S, key, make) {
 // Почему умение закрыто, не глядя на цели.
 function blocked(S, c, i) {
   const { led } = S, star = i === 2, n = led.played[c] + 1
+  if (S.pos.ban) return {wait:0,why:'После вето нужен другой обычный ход'}
+  if (i===1 && S.sets[c]==='shelter' && S.pos.fx.some(f=>f.owner===c && f.kind==='claim') && !S.result && !S.fork && !S.needReveal.length && c===S.pos.turn) return {wait:0,why:null}
   const wait = S.unlock ? 0 : Math.max(0, led.ready[c][i] - n, led.lock[c] + 1 - n)
   if (star && led.spent[c]) return { wait: 0, why: 'Уже использовано' }
-  if (star && !S.unlock && !led.open[c]) return { wait: 0, why: `Потери ${lossOf(S.pos, c)} из ${STAR_LOSS}` }
+  if (star && !S.unlock && !led.open[c] && S.sets[c]!=='spin') return { wait: 0, why: `Потери ${lossOf(S.pos, c)} из ${STAR_LOSS}` }
   if (S.result) return { wait, why: 'Партия завершена' }
   if (wait) return { wait, why: `Ждать ходов: ${wait}` }
   if (S.fork) return { wait, why: 'Сначала завершите развилку' }
@@ -597,7 +1025,7 @@ function step(S, i, k) {
     const P = POWERS[S.sets[c]][i]
     const node = P.node ? P.node(S, k) : plain(S, P, i, k)
     if (node?.raw && !node.raw.fork && node.view.pos) {
-      node.view.pos = P.board ? node.view.pos : closed(S, node.raw.base ?? S.pos, node.raw.pos, node.raw.m, node.raw.mid)
+      node.view.pos = node.raw.undo ? node.raw.pos : P.board ? node.view.pos : closed(S, node.raw.base ?? S.pos, node.raw.pos, node.raw.m, node.raw.mid)
       if (!P.board && inCheck(node.view.pos, other(c))) node.view.check = true
     }
     return node
@@ -606,7 +1034,12 @@ function step(S, i, k) {
 
 const DONE = 'Проверьте и подтвердите'
 function plain(S, P, i, k) {
-  const list = memo(S, 'list' + i, () => P.list(S))
+  const list = memo(S, 'list' + i, () => {
+    const all=P.list(S)
+    if (!S.pos.fx.length || EXTRA[S.sets[S.pos.turn]] || P.board || P.past) return all
+    return all.filter(e=>allowedTransition(S.pos,e.pos,S.pos.turn) &&
+      (e.then || !inCheck(released(e.pos,S.pos.turn),S.pos.turn)))
+  })
   if (!list.length) return null
   const depth = list[0].k.length
   if (k.length < depth) {
@@ -625,7 +1058,7 @@ function plain(S, P, i, k) {
       const pos = endTurn(e.board, doMove(e.board, e.m), S.pos.turn, S.led, { m: e.m })
       return { view: { say: DONE, pos, board: 'B', done: true, ...(inCheck(pos, pos.turn) && { check: true }) }, raw: { pos: S.pos, side: pos, note: e.note } }
     }
-    return { view: { say: DONE, pos: e.pos, done: true }, raw: { pos: e.pos, span: e.span, note: e.note, hit: e.cap, m: null } }
+    return { view: { say: DONE, pos: e.pos, done: true }, raw: { pos: e.pos, span: e.span, note: e.note, hit: e.cap, m: null, undo: e.undo } }
   }
   const box = memo(S, 'mid' + i + JSON.stringify(e.k) + (k[0] === null), () => ({ pos: e.pos }))
   if (k.length === depth) return { view: { say: P.say[depth], pos: box.pos, mv: legal(box.pos, S.pos.turn).filter(e.then) } }
@@ -652,7 +1085,7 @@ export function status(S, c) {
   return [0, 1, 2].map(i => {
     let { wait, why } = blocked(S, c, i)
     if (!why && !step(S, i, [])) why = i === 2 && POWERS[S.sets[c]][i].past && !S.line.some(x => x.c === c) ? 'Ещё нет прошлого хода' : 'Нет подходящих целей'
-    return { ready: !why, wait, spent: i === 2 && S.led.spent[c], why, ...(i === 2 && { loss: lossOf(S.pos, c), need: STAR_LOSS }) }
+    return { ready: !why, wait, spent: i === 2 && S.led.spent[c], why, ...(i === 2 && { loss: lossOf(S.pos, c), need: S.sets[c]==='spin'?0:STAR_LOSS }) }
   })
 }
 
@@ -667,13 +1100,15 @@ function restorable(S, c, both) {
   if (!S.sets[c]) return null // неизвестно, пока набор не раскрыт
   const { pos, led } = S, gone = lost(pos, c), set = S.sets[c], mine = own(pos, c, 'pnbrq')
   if (S.gift?.by === c && giftable(S).length) return true
-  if (S.side?.by === c && gone.some(p => 'nb'.includes(p.t) && S.side.pos.pc[p.id].fate === null && S.side.pos.pc[p.id].t === p.t)) return true
+  if (S.side?.by === c && gone.some(p => 'nb'.includes(p.t) && S.side.pos.pc[p.id]?.fate === null && S.side.pos.pc[p.id].t === p.t)) return true
   const loss = lossOf(pos, c), worth = mine.map(x => PRICE[pos.pc[x.id].o])
   const star = more => !led.spent[c] && (S.unlock || led.open[c] || loss + more >= STAR_LOSS)
   if (set === 'repair') {
     if (gone.some(p => p.o === 'p' && p.t === 'p')) return true
     return gone.some(p => 'nbr'.includes(p.o)) && mine.some(x => pos.pc[x.id].t === 'p') && star(worth.reduce((a, b) => a + b, 0))
   }
+  if (set==='bloom' || pos.fx.some(f=>f.owner===c && ['claim','shelter'].includes(f.kind))) return true
+  if (set==='zero' && !led.spent[c] && pos.turn===c && S.line.at(-1)?.ordinary && step(S,2,[])) return true
   if (set === 'foresight') return pos.turn === c && !!step(S, 1, [])
   if (set !== 'charge' && set !== 'parallel') return false
   // Прошлое доступно только на ближайшей своей очереди; до неё соперник успеет взять не больше одной фигуры.
@@ -684,7 +1119,7 @@ function restorable(S, c, both) {
     return i >= 0 && Object.entries(S.line[i].pos.pc).some(([id, p]) => (both || p.c === c) && !p.fate && pos.pc[id].fate) && (pos.turn !== c || !!step(S, 2, []))
   }
   const old = S.line[lastOwn(S, c)]
-  return !!old && gone.some(p => 'nb'.includes(p.t) && old.pos.pc[p.id].fate === null) && (pos.turn !== c || !!step(S, 2, []))
+  return !!old && gone.some(p => 'nb'.includes(p.t) && old.pos.pc[p.id]?.fate === null) && (pos.turn !== c || !!step(S, 2, []))
 }
 
 const place = pos => look(pos).raw.map(x => x ?? '.').join('')
@@ -694,12 +1129,15 @@ function keyOf(S) {
   const out = [place(pos), pos.turn, pos.rights, pos.ep && some(pos, pos.turn, m => m.ep) ? name(pos.ep.sq) : '-']
   // Стоящая на старте, но уже ходившая пешка не может шагнуть на две клетки.
   out.push(pos.at.flatMap((id, s) => (id && pos.pc[id].t === 'p' && pos.pc[id].moved && rankOf(s) === (pos.pc[id].c === 'w' ? 1 : 6) ? [s] : [])).join())
+  out.push(JSON.stringify([pos.tempo,pos.ban,pos.evolved,pos.fx.map(f=>[f.cells,f.points,f.donor,f.saved,f.exposed,f.attackers])]))
   out.push(pos.fx.map(f => [f.kind, f.owner, f.until - led.played[f.of], f.kind === 'gates' ? [f.a, f.b].sort().join() : f.kind === 'mine' ? '' : f.sq ?? at(f.pid), f.as ?? ''].join(':')).sort().join(' '))
   for (const c of ['w', 'b']) {
     // Скрытый набор входит в ключ только после первого умения: иначе у двух программ ключи разошлись бы.
     const n = led.played[c] + 1, set = S.hash[c] && !led.lock[c] ? null : S.sets[c]
     if (!S.unlock) out.push([...led.ready[c].map(x => Math.max(0, x - n)), Math.max(0, led.lock[c] + 1 - n), +led.open[c]].join())
     out.push(+led.spent[c])
+    if ((set==='zero'||set==='calamity') && !led.spent[c] && S.line.at(-1)?.ordinary) out.push('veto'+S.line.at(-1).mv)
+    if (set==='shelter' && !led.spent[c]) out.push(own(pos,c,'pnbrq').map(x=>x.s+'/'+pos.pc[x.id].home).join())
     if (set === 'repair') {
       out.push(lost(pos, c).filter(p => p.t === p.o).map(p => p.o + p.home).sort().join())
       out.push(own(pos, c, 'p').filter(x => pos.pc[x.id].last !== null).map(x => x.s + '<' + pos.pc[x.id].last).join())
@@ -776,7 +1214,7 @@ function giftable(S) {
   if (!g || S.pos.turn !== c) return []
   return own(g.pos, c, 'nb').flatMap(({ s, id }) => {
     const p = S.pos.pc[id], t = g.pos.pc[id].t
-    if (p.fate !== 'captured' || p.t !== t || !free(S.pos, s)) return []
+    if (!p || p.fate !== 'captured' || p.t !== t || !free(S.pos, s)) return []
     const r = probe(S.pos, c, [[s, make(c, t)]])
     return r.safe && !r.check ? [{ id, sq: s }] : []
   })
@@ -786,7 +1224,7 @@ export const giftOptions = S => (S.result || S.fork ? [] : giftable(S))
 // Была ли фигура пешкой в начале очереди, когда ставили мину: на готового ферзя её поставить нельзя.
 function planted(line, f, id) {
   const later = line.findIndex(x => x.pos.fx.some(g => g.eid === f.eid)), pos = (later < 0 ? line.at(-1) : line[later - 1])?.pos
-  return !!pos && pos.pc[id].t === 'p' && !pos.pc[id].fate && pos.pc[id].c === f.owner
+  return !!pos?.pc[id] && pos.pc[id].t === 'p' && !pos.pc[id].fate && pos.pc[id].c === f.owner
 }
 // Скрытая мина: попадание решает сам движок или, если клетка неизвестна, сообщение владельца.
 function mineHit(pos, cap, act, line) {
@@ -828,20 +1266,24 @@ function turn(S, raw, act = {}) {
   if (power >= 0) {
     if (!S.shown[c]) events.unshift(unveiled(S.sets[c]))
     const cd = SETS[S.sets[c]].powers[power].cd
-    if (cd) led.ready = { ...led.ready, [c]: led.ready[c].map((x, i) => (i === power ? n + cd : x)) }
-    else led.spent = { ...led.spent, [c]: true }
+    if (cd && !(S.sets[c]==='shelter' && power===1 && base.fx.some(f=>f.kind==='claim' && f.owner===c))) led.ready = { ...led.ready, [c]: led.ready[c].map((x, i) => (i === power ? n + cd : x)) }
+    else if (!cd) led.spent = { ...led.spent, [c]: true }
     led.lock = { ...led.lock, [c]: n + 1 }
   }
   const { m } = raw
   const plainCap = raw.plain && m.cap && !m.ep && !m.promo && !boom ? { id: m.cap, sq: m.to, by: m.id } : null
-  const end = endTurn(base, pos, c, led, { m, cap: plainCap, mid: raw.mid })
-  if (end.fx.some(f => f.kind === 'freeze' && f.of === c)) events.push('Прогноз сбылся: фигура пропустит ход')
+  const end = raw.undo ? pos : endTurn(base, pos, c, led, { m, cap: plainCap, mid: raw.mid })
+  if (S.sets[c]==='spin' && S.shown[c] && spinAct(end,c)>spinAct(base,c)) events.push('Tusk ACT '+spinAct(end,c))
+  if (raw.undo) events.push('Вето: выберите другой обычный ход')
+  if (end.tempo?.[c]!==base.tempo?.[c]) events.push('Темп: '+end.tempo[c])
+  if (end.fx.some(f=>f.kind==='claim' && f.owner===end.turn)) events.push('Можно получить выплату по страховке')
+  if (end.fx.some(f => f.kind === 'freeze' && f.of === c && !f.eid.includes('-'))) events.push('Прогноз сбылся: фигура пропустит ход')
   led = opened(led, end)
-  const line = [...(raw.line ?? S.line), { c, pos: base, star: !!(raw.star || power === 2 || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key }]
+  const line = [...(raw.undo ? S.line.slice(0,-1) : raw.line ?? S.line), { c, pos: base, ordinary:!!raw.plain && !S.side && !info.x, star: !!(raw.star || power === 2 || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key }]
   return {
     S: { ...S, pos: end, led, line, gift: null, fork: null, shown: power < 0 ? S.shown : { ...S.shown, [c]: true } },
     info, events, boom, span: raw.span ?? [m?.from ?? null, m ? dest(m) : null],
-    captured: Object.entries(end.pc).some(([id, p]) => p.fate === 'captured' && !base.pc[id].fate)
+    captured: Object.entries(end.pc).some(([id, p]) => p.fate === 'captured' && !base.pc[id]?.fate)
   }
 }
 

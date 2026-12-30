@@ -56,6 +56,7 @@ export const scenes = {
     const { T } = S, color = KIND[p.kind] ?? ROSE
     // Общий «щелчок» снятия — поверх особого рисунка каждого вида метки.
     for (const at of p.squares ? (p.kind === 'field' ? [p.squares.map(s => S.c(s)).reduce((a, q) => [a[0] + q[0] / 4, a[1] + q[1] / 4], [0, 0])] : p.squares.map(s => S.c(s))) : [S.c(p.sq)]) release(S, at, color, t, 60 + Math.round(at[0] + at[1]) % 17, p.kind)
+    if (p.squares && !['field','gates'].includes(p.kind)) return t+280
     if (p.kind === 'gates') {
       S.untie(t)
       for (const s of p.squares) { S.mute(s, t); const o = S.oval(s); T.show(o.el, t, t + 180); o.shut(t, t + 175) }

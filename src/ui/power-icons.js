@@ -73,6 +73,11 @@ for (const [key,set] of Object.entries(EXTRA)) {
   POWER[key]=set.powers.map((p,i)=>'<g transform="translate(3 0) scale(.75)">'+SET[key]+'</g>'+
     Array.from({length:i+1},(_,j)=>disc(12+5*j-2.5*i,21,1.3)).join(''))
 }
+for (const [set,kinds] of Object.entries({
+  blade:['armor'],pack:['beast'],disc:['straight','mimic'],bubble:['vertical','glide'],
+  script:['silence','order','border'],calamity:['warning','pursuit'],shelter:['insurance','claim'],
+  bloom:['reverse'],void:['shelter'],web:['web'],haze:['spore','cloud','quarantine'],flame:['fire','wall']
+})) for (const kind of kinds) EFFECT[kind]=SET[set]
 const unknown = ring(12, 12, 8) + line('M9.5 9.5a2.5 2.5 0 1 1 2.5 3v1.5M12 17v.01')
 
 // Конверт: набор соперника ещё не раскрыт.

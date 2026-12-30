@@ -58,15 +58,38 @@ for (const [key,set] of Object.entries(EXTRA)) set.powers.forEach((spec,i)=>{
     T.show(seal,t,end,65,100)
     T.at(seal,'scale',0,'1.4').to(seal,'scale',t,t+190,'.85',OUT)
     T.event(t,'sound',{kind:'whoosh',dur:220}).event(end,'sound',{kind:'stamp'})
-    if (p.strike) {
-      const [u,v]=S.c(p.to)
-      const trail=S.put(S.trail,x,y,shape('M0 0L'+(u-x)+' '+(v-y),'stroke="'+set.color+'" stroke-width="9" stroke-dasharray="16 7"'))
+    const {moved,gone,back}=p.delta
+    // Общая метка времени для всех участников массового сдвига.
+    for (const m of moved) {
+      const [a,b]=S.c(m.from), [u,v]=S.c(m.to)
+      const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+set.color+'" stroke-width="9" stroke-dasharray="16 7"'))
       T.show(trail,end-200,end+180,60,130)
-      S.move(p.strike,end-200,200)
-      if (p.exchange) S.move(p.exchange,end-200,200)
+      S.slide(m.id,m.to,end-200,end)
+      if (m.as!==m.ch) S.turn(m.id,m.as,end)
     }
-    pts.forEach((s,j)=>trace(S,key,i,s,end-250+j*28))
-    if (p.move) S.move(p.move,end+210,170)
+    if (p.smash) S.smash(gone.map(m=>m.id),end)
+    for (const m of gone) S.off(m.id,end+1)
+    for (const m of back) materialize(S,m,end)
+    pts.forEach((s,j)=>trace(S,key,i,s,end-250+Math.min(j,5)*16))
     return end+420
   }
 })
+function materialize(S,m,t) {
+  const man=S.man(m.id,m.ch,m.sq)
+  S.on(m.id,t)
+  S.T.at(man.body,'scale',t,'.1 .1').to(man.body,'scale',t,t+190,'1 1',OUT)
+}
+dur.loud.aftermath=1650
+dur.full.aftermath=960
+scenes.aftermath=(S,p,t)=>{
+  if (p.move) S.move(p.move,t,150)
+  for (const m of p.back) {
+    trace(S,'void',0,m.sq,t+160)
+    materialize(S,m,t+360)
+  }
+  for (const m of p.gone) {
+    trace(S,'haze',1,m.sq,t+160)
+    S.off(m.id,t+400)
+  }
+  return t+760
+}

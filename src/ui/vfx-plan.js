@@ -87,16 +87,14 @@ function power(S, after, act, c, viewer, sim) {
     return sim.on(sq(fileOf(b) - df, rankOf(b) - dr))
   }
   if (Object.hasOwn(EXTRA,key)) {
-    const spec=EXTRA[key].powers[act.p]
-    if (spec.effect==='field') return {scene:{...head,squares:FIELD.map(d=>k[0]+d)},last}
-    if (spec.effect || spec.as) return {scene:{...head,sq:k[0]},last}
-    const [from,to]=k, man=sim.on(from), target=sim.on(to)
-    const exchange=spec.partner ? {id:target.id,ch:target.ch,from:to,to:from} : null
-    const cap=exchange ? null : target
-    const strike={id:man.id,ch:man.ch,from,to,cap}
-    sim.put(man.id,to)
-    if (exchange) sim.put(target.id,from)
-    return {scene:{...head,from,to,strike,exchange,cap},last,hit:cap?strike:null}
+    const delta=diff(S.pos,after.pos)
+    const squares=[...new Set([
+      ...k.filter(Number.isInteger),
+      ...after.pos.fx.filter(f=>f.cells && !S.pos.fx.some(old=>old.eid===f.eid)).flatMap(f=>f.cells),
+      ...delta.moved.map(m=>m.to), ...delta.back.map(m=>m.sq)
+    ])]
+    const secret=key==='web' && act.p>0 && !own
+    return {scene:{...head,delta,squares:secret?[27,28,35,36]:squares}}
   }
   switch (id) {
     case 'pause0': return { scene: { ...head, ...shift(k[1]) }, last }
@@ -211,6 +209,7 @@ function story({ S, after, viewer, act, c, list, set }) {
         if (s >= 0 && act.x !== 1) ends.push({ ...end, why: 'time', sq: s })
         continue
       }
+      if (f.cells) { ends.push({...end,squares:f.concealed && !own?[27,28,35,36]:f.cells}); continue }
       if (f.kind === 'gates') { if (move?.exit === undefined || f.owner !== c) ends.push({ ...end, why: 'time', squares: [f.a, f.b] }); continue }
       if (f.kind === 'field') { ends.push({ ...end, why: 'time', squares: FIELD.map(d => f.sq + d) }); continue }
       const from = S.pos.at.indexOf(f.pid), to = after.pos.at.indexOf(f.pid)
@@ -236,6 +235,13 @@ function story({ S, after, viewer, act, c, list, set }) {
     list.push({ id: 'sideClose', c: (S.side ?? S.gift).by, why, moveB })
   } else if (list[0]?.id === 'parallel2' && !after.side) list.push({ id: 'sideClose', c, why: after.result ? 'result' : 'over', moveB: null })
 
+  // Возврат из укрытия и гибель в облаке могут случиться после обычного хода.
+  if (!list.some(p=>p.delta) && S.pos.fx.some(f=>f.kind==='cloud'||f.kind==='shelter') && !S.fork && !after.fork) {
+    const delta=diff(S.pos,after.pos)
+    const back=delta.back.filter(m=>S.pos.pc[m.id]?.fate==='hidden')
+    const gone=delta.gone.filter(m=>S.pos.fx.some(f=>f.kind==='cloud'&&f.cells.includes(m.sq)) && !after.pos.at[m.sq])
+    if (back.length||gone.length) list.push({id:'aftermath',c,back,gone})
+  }
   // Обычный ход виден сам по себе, если показывать больше нечего.
   if (move && list.length && act.m !== undefined && !list.some(x => x.move)) list[0].move = move
   for (const p of list) { const s = smashOf(p); if (s.length) p.smash = s }
@@ -246,7 +252,7 @@ function story({ S, after, viewer, act, c, list, set }) {
 // взятие с миной — тоже: его покажет взрыв.
 function smashOf(p) {
   const one = m => (m?.cap && !m.hold ? [[m.cap.id]] : [])
-  if (p.strike) return one(p.strike)
+  if (p.delta?.gone.length && !p.delta.back.length) return [p.delta.gone.map(m=>m.id)]
   if (p.id === 'pause1' || p.id === 'pause2') return p.steps.flatMap(one)
   if (p.id === 'shift0' || p.id === 'shift2') return p.cap && !p.hold ? [[p.cap.id]] : []
   if (p.id === 'charge1') return [p.pair.map(m => m.id)]

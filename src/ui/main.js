@@ -1185,8 +1185,8 @@ function setCard(key) {
   return [h('p', { class: 'big' }, `Ваш набор: ${SETS[key].name}`), h('p', { class: 'hint' }, SETS[key].about),
     h('ul', { class: 'pw-list' }, SETS[key].powers.map((p, i) => h('li', {}, h('span', { class: 'pw-ic', html: powerIcon(key, i) }), h('div', {},
       h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
-      h('p', { class: 'pw-cd' }, p.star ? 'один раз, после потерь на 13 очков' : 'снова через ' + plural(p.cd, 'ход', 'хода', 'ходов')),
-      p.star && h('p', { class: 'pw-cd pw-price' }, PRICES),
+      h('p', { class: 'pw-cd' }, p.star ? key==='spin'?'один раз после превращения':'один раз, после потерь на 13 очков' : 'снова через ' + plural(p.cd, 'ход', 'хода', 'ходов')),
+      p.star && key!=='spin' && h('p', { class: 'pw-cd pw-price' }, PRICES),
       h('p', {}, p.text)))))]
 }
 

@@ -16,8 +16,8 @@ export function veil(S, me) {
   return box[me] ??= hide(S, me)
 }
 function hide(S, me) {
-  const hides = f => f.kind === 'mine' && f.owner !== me && f.pid
-  const clean = pos => (pos.fx.some(hides) ? { ...pos, fx: pos.fx.map(f => (hides(f) ? { ...f, pid: null } : f)) } : pos)
+  const hides = f => f.owner!==me && (f.kind==='mine' && f.pid || f.concealed)
+  const clean = pos => (pos.fx.some(hides) ? { ...pos, fx: pos.fx.map(f => (hides(f) ? (f.concealed ? {...f,cells:[]} : { ...f, pid: null }) : f)) } : pos)
   if (![S.pos, ...S.line.map(x => x.pos)].some(p => p.fx.some(hides))) return S
   return { ...S, pos: clean(S.pos), line: S.line.map(x => ({ ...x, pos: clean(x.pos) })) }
 }
@@ -144,7 +144,7 @@ export class Flow {
         out.end = !!node.end
         if (node.sq) out.squares = node.sq
         // Поле тяжести: выбор угла сразу показывает весь квадрат.
-        if (((S.sets[me] === 'gravity' && this.i === 2) || SETS[S.sets[me]].powers[this.i].effect === 'field') && !this.k.length) out.area = square
+        if (((S.sets[me] === 'gravity' && this.i === 2) || (S.sets[me]==='haze' && this.i===1)) && !this.k.length) out.area = square
         else if (node.mv) out.moves = node.mv
         else if (node.opt) out.options = node.opt
         return out
@@ -227,6 +227,14 @@ export function recentEvents(moves, ply, get) {
 }
 
 // ---------- эффекты ----------
+const SPECIAL = {
+  armor:'Ладья дополнительно ходит как конь', beast:'Пешка ходит как король', mimic:'Заимствованный ход',
+  border:'Нельзя пересекать центр', order:'Ограничение клеток', straight:'Без диагоналей', vertical:'Без горизонтали',
+  silence:'Нельзя брать', warning:'Взятие обездвижит атакующего', pursuit:'Защита от преследования',
+  insurance:'Застраховано', claim:'Страховка доступна', reverse:'Взятие назад', glide:'Шаг вбок',
+  shelter:'Укрытие', web:'Ловушка', spore:'Спора', quarantine:'Вход закрыт', wall:'Огненная стена',
+  cloud:'Заражение', fire:'Огонь'
+}
 const EFFECT = {
   mine: 'мина', forecast: 'прогноз', freeze: 'пропуск хода', weight: 'груз', anchor: 'якорь', field: 'поле тяжести', gates: 'ворота', double: 'двойник'
 }
@@ -242,6 +250,10 @@ export function effectsFor(S, me) {
   if (!S.pos) return { badges: [], zones: [], list: [] }
   const where = new Map(S.pos.at.flatMap((id, s) => (id ? [[id, s]] : [])))
   const badges = [], zones = [], list = []
+  for (const c of ['w','b']) if (S.sets?.[c]==='spin' && (c===me || S.shown?.[c]))
+    list.push({kind:'forecast',text:(c==='w'?'Белые':'Чёрные')+' · Tusk ACT '+P.spinAct(S.pos,c)})
+  if (S.pos.ban) list.push({kind:'forecast',text:'Вето · повторите ход иначе, запрещено '+S.pos.ban})
+  for (const c of ['w','b']) if (S.pos.tempo?.[c]) list.push({kind:'forecast',text:(c==='w'?'Белые':'Чёрные')+' · темп '+S.pos.tempo[c]+'/3'})
   for (const f of S.pos.fx) {
     const count = Math.max(0, f.until - S.led.played[f.of])
     if (f.kind === 'mine' && (f.owner !== me || !f.pid)) {
@@ -249,6 +261,22 @@ export function effectsFor(S, me) {
       continue
     }
     const tone = f.owner === me ? 'mine' : 'foe'
+    if (f.concealed && f.owner!==me) {
+      list.push({kind:'forecast',text:'Скрытая сеть · '+turns(count)})
+      continue
+    }
+    if (SPECIAL[f.kind]) {
+      const cells=f.cells??[where.get(f.pid)].filter(Number.isInteger)
+      if (!cells.length) continue
+      const extra=f.points?' ('+f.points.map(name).join(', ')+')':f.donor?' · пешка '+(where.has(f.donor)?name(where.get(f.donor)):'потеряна'):
+        f.exposed?' · под угрозой: '+Object.values(f.exposed).flat().filter(id=>where.has(id)).map(id=>name(where.get(id))).join(', '):''
+      const label=SPECIAL[f.kind]+extra+' · '+turns(count)
+      if (f.cells) zones.push({squares:cells,label,tone})
+      const kind=f.kind
+      cells.forEach(sq=>badges.push({sq,kind,label,count,tone}))
+      list.push({kind,text:cells.map(name).join(', ')+' · '+label})
+      continue
+    }
     const label = `${EFFECT[f.kind]}: ${f.kind === 'double' ? 'ходит как ' + (f.as === 'n' ? 'конь' : 'слон') : RULE[f.kind]}, ещё ${turns(count)}`
     let place
     if (f.kind === 'gates') {

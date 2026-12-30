@@ -31,8 +31,8 @@ function powersOf(key) {
     pic(powerIcon(key, i)),
     h('div', {},
       h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
-      h('p', { class: 'pw-cd' }, p.star ? 'один раз, после потерь на 13 очков' : 'снова через ' + turns(p.cd)),
-      p.star && h('p', { class: 'pw-cd pw-price' }, PRICES),
+      h('p', { class: 'pw-cd' }, p.star ? key==='spin'?'один раз после превращения':'один раз, после потерь на 13 очков' : 'снова через ' + turns(p.cd)),
+      p.star && key!=='spin' && h('p', { class: 'pw-cd pw-price' }, PRICES),
       h('p', {}, p.text)))))
 }
 
