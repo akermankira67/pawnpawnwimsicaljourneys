@@ -75,7 +75,7 @@ class Run {
     T.mode = mode
     this.slack = []
     for (const { p, t0, d, gaps } of items) {
-      if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'forecastHit', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
+      if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
       const intro = introOf(p, mode), big = intro && p.id.endsWith('2')
       T.frame()
       const held = intro ? windup(A, p, t0, t0 + intro, { mode, card, star: big }) : {}

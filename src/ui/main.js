@@ -11,8 +11,8 @@ import { SETS } from '../core/sets.js'
 import { openingName } from '../core/openings.js'
 import { Session, ABANDON_MS, randomSet } from '../net/session.js'
 import { Channel, Lobby, newCode, newIdentity, normalizeCode, validCode, prettyCode, relaysOnline } from '../net/p2p.js'
-import { Flow, veil, mask, eventsOf, recentEvents, effectsFor, pastFor, differ, dest } from './power-flow.js'
-import { setPicker, setBadge, powerBar, draftBar, effectsList, ribbon, curtain, setsDialog, plural, KIND, PRICES } from './power-view.js'
+import { Flow, veil, mask, eventsOf, recentEvents, effectsFor, pastFor, differ, dest, starsOf } from './power-flow.js'
+import { setPicker, setBadge, powerBar, draftBar, effectsList, ribbon, curtain, setsDialog, plural, KIND, STAR } from './power-view.js'
 import { powerIcon } from './power-icons.js'
 import { plan, sceneTime } from './vfx-plan.js'
 import { createBot } from '../core/bot.js'
@@ -435,7 +435,7 @@ function playLocal(match, { fresh = false, draft = null, seen = null, random = f
   const tc = match.tc
   game = {
     kind: 'local', power: true, match: () => match, color: null, problem: () => null,
-    nameOf: c => SIDE[c], scoreOf: () => null, seen: seen ?? { ...M.current(match).led.open },
+    nameOf: c => SIDE[c], scoreOf: () => null, seen: seen ?? starsOf(M.current(match)),
     persist() { flow.bind(match.moves.length); store.set('local', match.result ? null : { phase: 'play', snap: M.snapshot(match, now(), { open: true }), flow: flow.save(), seen: game.seen, random }) },
     restart() { game.persist(); draftLocal(tc, newDraft(random, match.scenes)) },
     leave: home, close() { game.persist() }
@@ -616,7 +616,7 @@ function unveiled() {
 }
 // Звезда открывается навсегда, сообщаем владельцу один раз.
 function starCheck() {
-  const me = viewer(), open = M.current(game.match()).led?.open
+  const me = viewer(), S = M.current(game.match()), open = S.led && starsOf(S)
   if (!open || !me) return
   game.seen ??= { ...open }
   if (open[me] && !game.seen[me]) toast('Звезда открыта', me)
@@ -1078,7 +1078,7 @@ function powerPanel(m, S, me, can, effects) {
   else if (live && can && flow.active) box.push(...draftPanel(S, me))
   else if (live && me) {
     if (can && !scene.moves.length) box.push(h('p', { class: 'hint' }, 'Обычных ходов нет, выручит только умение.'))
-    if (can && S.gift && P.giftOptions(S).length) box.push(button('Перенести фигуру с доски B', () => { flow.transfer(); touch() }, { cls: 'main', ic: 'next' }))
+    if (can && S.gift && P.giftOptions(S).length) box.push(button('Перенести фигуры с доски B', () => { flow.transfer(); touch() }, { cls: 'main', ic: 'next' }))
     box.push(powerBar({ set: S.sets[me], status: P.status(S, me), active: null, disabled: !can, onStart: i => { flow.start(i); touch(); (scene.on === 'B' ? boardB : board).el.focus({ preventScroll: true }) } }))
   }
   // Событие видно до следующего хода того же игрока, в том числе во время черновика.
@@ -1094,7 +1094,7 @@ function draftPanel(S, me) {
     title: named ? SETS[S.sets[me]].powers[flow.i].name : flow.gift ? 'Перенос с доски B' : 'Ход на двух досках',
     step: ready ? null : flow.steps + (flow.m ? 2 : 1), say: ready ? 'Проверьте позицию и подтвердите' : scene.area ? `Выберите ${board.flipped ? 'правый верхний' : 'левый нижний'} угол квадрата 2×2` : scene.say,
     options: (scene.options ?? []).map(o => ({ v: o.v, label: o.label })), onOption: take,
-    onEnd: scene.end ? () => { flow.end = true; touch() } : null,
+    onEnd: scene.end ? () => { if (flow.gift) flow.done = true; else flow.end = true; touch() } : null, endLabel: flow.gift ? 'Завершить выбор' : 'Завершить',
     onBack: flow.steps ? () => { flow.back(); touch() } : null,
     onCancel: () => { flow.clear(); touch() },
     onConfirm: ready ? () => act(scene.act) : null,
@@ -1111,7 +1111,7 @@ function forkBar(S, can) {
     can && h('div', { class: picking ? 'row' : 'replies' + (many ? ' many' : '') }, scene.options.map(o => button(o.label, () => take(o.v), { cls: picking ? 'main' : '' }))))
 }
 
-// Описание обоих наборов, доступное в любой момент партии, и сколько каждый потерял до звезды.
+// Описание обоих наборов, доступное в любой момент партии, и когда у каждого откроется звезда.
 let setsDlg = null
 function showSets(fresh = false) {
   const m = game.match(), S = M.current(m), me = viewer() ?? (board.flipped ? 'b' : 'w'), online = game.kind !== 'local', pair = [me, C.other(me)]
@@ -1128,7 +1128,7 @@ function showSets(fresh = false) {
   dlg.querySelectorAll('.sd').forEach((el, i) => {
     const shut = !shownSet(pair[i]) && el.querySelector('.hint')
     if (shut) shut.textContent = fresh ? 'Скрыт до его первого умения.' : 'Ещё не раскрыт: откроется с первым умением.'
-    if (!fresh) (shut || el.querySelector('.sd-h'))?.after(h('p', { class: 'sd-loss' }, lossText(S, pair[i])))
+    if (!fresh) (shut || el.querySelector('.sd-h'))?.after(h('p', { class: 'sd-loss' }, starText(S, pair[i])))
   })
   dlg.addEventListener('close', () => {
     if (setsDlg === dlg) setsDlg = null
@@ -1137,9 +1137,9 @@ function showSets(fresh = false) {
     if (!shade && game?.screen === 'game') back.focus({ preventScroll: true })
   })
 }
-function lossText(S, c) {
+function starText(S, c) {
   if (S.led.spent[c]) return 'Звезда использована.'
-  return S.led.open[c] || S.unlock ? 'Звезда открыта.' : `Потери для звезды: ${P.lossOf(S.pos, c)} из ${P.STAR_LOSS}.`
+  return starsOf(S)[c] ? 'Звезда открыта.' : `Звезда откроется на ${P.STAR_FROM}-м ходу.`
 }
 
 // ---------- выбор набора ----------
@@ -1195,8 +1195,7 @@ function setCard(key) {
   return [h('p', { class: 'big' }, `Ваш набор: ${SETS[key].name}`), h('p', { class: 'hint' }, SETS[key].about),
     h('ul', { class: 'pw-list' }, SETS[key].powers.map((p, i) => h('li', {}, h('span', { class: 'pw-ic', html: powerIcon(key, i) }), h('div', {},
       h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
-      h('p', { class: 'pw-cd' }, p.star ? key==='spin'?'один раз после превращения':'один раз, после потерь на 13 очков' : 'снова через ' + plural(p.cd, 'ход', 'хода', 'ходов')),
-      p.star && key!=='spin' && h('p', { class: 'pw-cd pw-price' }, PRICES),
+      h('p', { class: 'pw-cd' }, p.star ? STAR : 'снова через ' + plural(p.cd, 'ход', 'хода', 'ходов')),
       h('p', {}, p.text)))))]
 }
 

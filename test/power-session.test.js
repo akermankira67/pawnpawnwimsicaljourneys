@@ -386,8 +386,8 @@ test('чужой grace сверяется: подмена в ходе, отве�
   const old = table({ scenes: 'pause' }); old.host.status(true); old.inject(0, { t: 'hello', v: 3, role: 'guest', name: 'x', state: null }); assert.equal(old.host.error, 'version')
 })
 
-// Белые теряют ферзя, коня и пешку: 13 очков открывают звезду.
-const LOSSES = ['e2e4', 'd7d5', 'd1g4', 'c8g4', 'g1f3', 'g4f3', 'a2a3', 'f3e4']
+// Белые теряют ферзя, коня и пешку за семь своих ходов: звезда открыта с восьмого.
+const LOSSES = ['h2h3', 'h7h6', 'g2g3', 'g7g6', 'b2b3', 'b7b6', 'e2e4', 'd7d5', 'd1g4', 'c8g4', 'g1f3', 'g4f3', 'a2a3', 'f3e4']
 test('развилка: показ, ответ соперника и выбор', () => {
   for (const hostColor of ['w', 'b']) {
     const w = table({ hostColor, sets: ['foresight', 'shift'], tc: { base: 60, inc: 1 } })
@@ -437,7 +437,19 @@ test('перезапуск до и после раскрытия: свой на�
     const a = w[side], b = side === 'host' ? w.guest : w.host
     assert.equal(a.match.power.sets.w, 'gates'); assert.equal(b.match.power.sets.w, n === 7 ? 'gates' : null); assert.equal(a.match.power.sets.b, null)
     if (n === 6) { hidden(w, a); w.play({ p: 0, k: [1, 19] }) }
-    hidden(w, b); w.play({ p: 1, k: [19, 'd7d6'] }); assert.equal(a.match.power.sets.b, 'gravity')
+    hidden(w, b); w.play({ p: 0, k: [19, 'd7d6'] }); assert.equal(a.match.power.sets.b, 'gravity')
+  }
+})
+test('мина на коне: клетка скрыта, взявшая пешка гибнет у обоих', () => {
+  for (const hostColor of ['w', 'b']) {
+    const w = table({ hostColor, sets: ['charge', 'shift'] })
+    w.play('e2e4', 'd7d5', 'a2a3', 'a7a6', 'h2h3', 'h7h6', { p: 0, k: [1, 'b1c3'] }, 'd5d4', 'a3a4')
+    const owner = w.side('w'), foe = w.side('b')
+    assert.equal(M.current(foe.match).pos.fx.find(f => f.kind === 'mine').pid, null)
+    sealed(w, owner)
+    w.play('d4c3')
+    for (const s of [owner, foe]) { assert.equal(at(s, 'c3'), null); assert.equal(at(s, 'd4'), null) }
+    assert.equal(w.host.match.moves.at(-1).act.x, 1)
   }
 })
 test('секрет мины потерян: взрыва нет, партия продолжается', () => {
@@ -513,9 +525,15 @@ test('возврат недоступен при развилке, второй 
   f.play({ c: 1 }); noUndo(f, f.host); noUndo(f, f.guest)
   f.play('b1c3', 'e7e6'); undo(f, f.host)
 
-  // Вторая доска: конь, взятый на c3, жив в прошлом и возвращается переносом.
+  const { s } = sideGame()
+  // Сама доска B: на ней возврат недоступен, пока её не закроет перенос или отказ.
+  noUndo(s, s.host); noUndo(s, s.guest)
+})
+// Вторая доска: конь, взятый на c3, жив в прошлом и возвращается переносом. Возвращает стол перед переносом.
+function sideGame() {
   const s = table({ sets: ['parallel', 'shift'] })
-  s.play(...LOSSES.slice(0, 7), 'f3h5', 'b1c3', 'd5d4', 'f1e2', 'd4c3')
+  // Звезда — с восьмого своего хода: сначала семь ходов белых, последний из них f1e2 перед взятием коня.
+  s.play('b2b3', 'b7b6', ...LOSSES.slice(6, 13), 'f3h5', 'b1c3', 'd5d4', 'f1e2', 'd4c3')
   const open = P.next(M.current(s.host.match), 2, []).mv.map(m => m.str)
   s.play({ p: 2, k: [open.includes('c3b5') ? 'c3b5' : open[0]] })
   for (let i = 0; i < 3; i++) {
@@ -524,9 +542,25 @@ test('возврат недоступен при развилке, второй 
     s.play({ m: ['h7h6', 'h2h3', 'g7g6'][i], b })
   }
   const S = M.current(s.host.match)
-  assert.equal(S.side, null); assert.ok(S.gift); noUndo(s, s.host); noUndo(s, s.guest)
+  assert.equal(S.side, null); assert.ok(S.gift)
   const [g] = P.giftOptions(S)
-  assert.ok(g, 'коня можно перенести'); s.play({ t: g.id }); noUndo(s, s.host); s.play('a7a6'); noUndo(s, s.host)
+  assert.ok(g, 'коня можно перенести')
+  // Перенос идёт вместе с обычным ходом: { t: [id], m }.
+  const m = P.legal(P.giftPos(S, [g.id]), 'w').find(x => !x.cap).str
+  return { s, g, m }
+}
+test('перенос с доски B: { t: [id], m }, старая форма отвергается', () => {
+  const { s, g, m } = sideGame()
+  assert.equal(s.host.move({ t: g.id }), false, 'перенос без хода не принимается')
+  assert.equal(s.host.move({ t: g.id, m }), false, 'ID без списка не принимается')
+  s.play({ t: [g.id], m })
+  assert.equal(at(s.host, 'abcdefgh'[g.sq % 8] + (1 + (g.sq >> 3))), 'N')
+  assert.equal(M.current(s.guest.match).pos.at[g.sq], g.id)
+  s.play('a7a6')
+})
+test('возврат недоступен после переноса с доски B', () => {
+  const { s, g, m } = sideGame()
+  s.play({ t: [g.id], m }); noUndo(s, s.host); s.play('a7a6'); noUndo(s, s.host)
 })
 test('просьбе с чужим числом ходов не верим, согласие проверяется заново', () => {
   const w = table({ sets: ['pause', 'shift'] }); w.play('e2e4', 'e7e5', 'g1f3', 'b8c6')

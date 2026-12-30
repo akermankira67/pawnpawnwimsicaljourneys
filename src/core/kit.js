@@ -114,6 +114,17 @@ function threatened(board, c, pos) {
   return isAttacked(board, k, other(c))
 }
 export const inCheck = (pos, c) => threatened(look(pos).raw, c, pos)
+// Свой король под ударом сейчас или после истечения эффектов, которые гаснут в конце этой очереди (pos.gone — их eid,
+// ядро заполняет в начале очереди). Каталог: сроки истекают раньше проверки безопасности королей.
+// Отметить в позиции эффекты, гаснущие в конце очереди стороны pos.turn (played — журнал сыгранных ходов).
+export function markGone(pos, played) {
+  const c = pos.turn, gone = pos.fx.filter(f => f.of === c && f.until <= played[c] + 1 && f.until < FOREVER).map(f => f.eid)
+  const q = { ...pos }
+  if (gone.length) q.gone = gone; else delete q.gone
+  return q
+}
+export const exposed = (pos, c) => inCheck(pos, c) ||
+  (!!pos.gone?.length && pos.turn === c && inCheck({ ...pos, fx: pos.fx.filter(f => !pos.gone.includes(f.eid)) }, c))
 // Атакует ли фигура на s клетку target по обычной геометрии.
 export function attacks(pos, s, target) {
   const ch = look(pos).raw[s]
@@ -216,12 +227,18 @@ function* pseudoAs(pos, c, from, info, id, p, t, extra) {
   if (def.pawn) {
     if (!inside(f0, r0 + dir)) return
     const step = function* (to) {
-      if (edge(to)) { if (p.t === 'p') for (const promo of PROMOTIONS) yield move(to, { promo }) }
-      else yield move(to)
+      if (edge(to) && p.t === 'p') for (const promo of PROMOTIONS) yield move(to, { promo })
+      else if (!edge(to) || p.t !== 'p') yield move(to)
     }
     const one = from + 8 * dir
     if (free4(pos, info, one)) {
       yield* step(one)
+      // Тихий пешечный шаг на вход ворот; на крайнюю горизонталь пешка через ворота не выходит.
+      for (const g of pos.fx) {
+        if (g.kind !== 'gates' || g.owner !== c || g.a !== one || info.walls.has(g.b) || info.reserved.has(g.b) || (p.t === 'p' && edge(g.b))) continue
+        const hit = at[g.b]
+        if (!hit || (pc[hit].c !== c && pc[hit].t !== 'k')) yield { ...move(one), str: name(from) + name(one) + '@', exit: g.b, cap: hit }
+      }
       const two = one + 8 * dir
       if (!extra && !p.moved && r0 === (c === 'w' ? 1 : 6) && free4(pos, info, two)) yield move(two, { dbl: true })
     }
@@ -285,7 +302,7 @@ function* moves(pos, c) {
     for (const m of pseudo(pos, c, from, info)) {
       if (pos.ban === m.str || !allowedStep(pos, c, id, from, m.to, m.exit === undefined ? m.cap : 0) ||
         (m.exit !== undefined && !allowedStep(pos, c, id, m.to, m.exit, m.cap))) continue
-      if (!inCheck(doMove(pos, m), c)) yield m
+      if (!exposed(doMove(pos, m), c)) yield m
     }
   }
 }
@@ -367,7 +384,7 @@ export const alive = (fx, led) => fx.filter(f => led.played[f.of] < f.until && !
 export function entry(S, k, q, { then = null, note, span, ...more } = {}) {
   if (!q) return null
   const c = S.pos.turn
-  if (inCheck(q, c)) return null
+  if (exposed(q, c)) return null
   const fits = then === true ? () => true : then
   if (fits && (inCheck(q, other(c)) || !some(q, c, fits))) return null
   const cells = k.filter(Number.isInteger)

@@ -9,15 +9,17 @@ import { setIcon } from './power-icons.js'
 const INK = '#17111f'
 const SETS = [...Object.keys(EXTRA), 'pause', 'repair', 'charge', 'shift', 'foresight', 'gates', 'gravity', 'parallel']
 const CLASS = { pause: 'vs-gold', repair: 'vs-teal', charge: 'vs-rose', shift: 'vs-cobalt', foresight: 'vs-red', gates: 'vs-azure', gravity: 'vs-lime', parallel: 'vs-lilac' }
-const FOLLOW = { boom: 'charge', boomQuiet: 'charge', forecastHit: 'foresight', forkAnswer: 'foresight', forkPick: 'foresight', gatePass: 'gates', doubleMove: 'parallel', gift: 'parallel', sideClose: 'parallel' }
-const KIND = { mine: 'charge', forecast: 'foresight', freeze: 'foresight', weight: 'gravity', anchor: 'gravity', field: 'gravity', gates: 'gates', double: 'parallel' }
-export const setOf = p => SETS.find(k => p.id.startsWith(k)) ?? (p.id === 'effectEnd' ? KIND[p.kind] : FOLLOW[p.id]) ?? 'pause'
+const FOLLOW = { boom: 'charge', boomQuiet: 'charge', forkAnswer: 'foresight', forkPick: 'foresight', gatePass: 'gates', gift: 'parallel', sideClose: 'parallel' }
+const KIND = { mine: 'charge', freeze: 'foresight', wall: 'flame', gates: 'gates' }
+// Метка «<набор>.<имя>» относится к своему набору.
+const kindSet = kind => KIND[kind] ?? (SETS.includes(String(kind).split('.')[0]) ? String(kind).split('.')[0] : undefined)
+export const setOf = p => (p.id === 'effectEnd' ? kindSet(p.kind) : SETS.find(k => p.id.startsWith(k)) ?? FOLLOW[p.id]) ?? 'pause'
 export const tintOf = p => TINT[setOf(p)]
 
 // Клетка, вокруг которой строится сцена. У чужой мины клетки нет: её сцена на доске ничего не рисует.
 export function focusOf(S, p) {
   if (p.id === 'charge0' && !p.own) return null
-  if (p.squares) { const c = p.squares.map(s => S.c(s)); return [c.reduce((a, q) => a + q[0], 0) / c.length, c.reduce((a, q) => a + q[1], 0) / c.length] }
+  if (p.squares?.length) { const c = p.squares.map(s => S.c(s)); return [c.reduce((a, q) => a + q[0], 0) / c.length, c.reduce((a, q) => a + q[1], 0) / c.length] }
   const s = p.steps?.at(-1)?.to ?? p.to ?? p.sq ?? p.at ?? p.cells?.[0] ?? p.pair?.[0]?.sq ?? p.pair?.[0] ?? p.moves?.[0]?.to ?? p.donor?.sq ?? p.move?.exit ?? p.move?.to ?? p.moveB?.to
   return s === undefined || s === null ? [400, 400] : S.c(s)
 }

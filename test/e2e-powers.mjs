@@ -134,8 +134,8 @@ async function net() {
   await btn(a, 'Вернуть ход').click(); await btn(b, 'Согласиться').click()
   n = 0; await count(a, 0); await count(b, 0)
   await go('e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
-  // звезда закрыта и показывает потери
-  assert.match(await power(a, 'Откат').innerText(), /0 из 13/)
+  // звезда закрыта до 8-го хода
+  assert.match(await power(a, 'Откат').innerText(), /через 4 хода/)
   assert.equal(await power(a, 'Откат').getAttribute('aria-disabled'), 'true')
   await power(a, 'Мина').click()
   await a.getByText('Выберите свою пешку').waitFor()
@@ -331,12 +331,14 @@ async function side() {
   await move(p, 'h7h6'); await move(p, 'h6h5', 1); await btn(p, 'Подтвердить').click(); await ready(p)
   await power(p, 'Двойник').hover(); await p.waitForTimeout(600)
   await shot(p, 'side-offer')
-  await btn(p, 'Перенести фигуру с доски B').click()
+  await btn(p, 'Перенести фигуры с доски B').click()
   await click(p, 'b5', 1)
+  await btn(p, 'Завершить выбор').click()
+  await move(p, 'a2a3')
   await shot(p, 'side-gift')
   await btn(p, 'Подтвердить').click(); await ready(p)
   assert.equal(await p.locator('.board').count(), 1)
-  assert.match(await p.locator('.moves').innerText(), /Перенос: Кb5/)
+  assert.match(await p.locator('.moves').innerText(), /Перенос:/)
   assert.equal(await pieces(p), 32)
   clean(p)
 }
@@ -401,12 +403,12 @@ async function sideMate() {
   clean(p)
 }
 
-// Звезда открывается от своих потерь, и узнаёт об этом её владелец после шторки.
+// Звезда открывается с 8-го собственного хода, и узнаёт об этом её владелец после шторки.
 async function star() {
   const p = await open()
   await startLocal(p, ['repair', 'Crazy Diamond'], ['shift', 'The Hand'])
-  await play(p, 'e2e4 d7d5 d1g4 c8g4 g1f3 g4f3 a2a3')
-  await move(p, 'd5e4'); await p.locator('.curtain').waitFor()
+  await play(p, 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 b1c3 g8f6 d2d3 d7d6 c1g5 c8g4 a2a3')
+  await move(p, 'a7a6'); await p.locator('.curtain').waitFor()
   assert.equal(await p.locator('.toasts p').count(), 0)
   await ready(p)
   await p.getByText('Звезда открыта', { exact: true }).waitFor()
@@ -416,7 +418,7 @@ async function star() {
     return [...document.querySelectorAll('.clock, .nm, .board')].filter(hit).map(e => e.className)
   }), [], 'сообщение закрывает часы, имена или доску')
   await btn(p, 'Наборы').click()
-  assert.match(await p.locator('dialog').innerText(), /Звезда открыта\.[\s\S]*Потери для звезды: 0 из 13/)
+  assert.match(await p.locator('dialog').innerText(), /Звезда открыта\.[\s\S]*Звезда открыта\./)
   await btn(p, 'Закрыть').click()
   await btn(p, 'Настройки').click()
   await p.getByRole('radio', { name: 'Спокойные' }).check()

@@ -1,16 +1,16 @@
-// Сцены: набор «Предвидение» и следствия: сбывшийся прогноз, ответ и выбор в развилке.
+// Сцены: «Развилка» набора «Предвидение» и следствия: общий ответ и выбор в развилке.
 // Каждая сцена: (S — сцена доски A, p — пункт плана, t — начало в мс, B — вторая доска или null, card — карточка соперника) → конец.
 // Время — в мс сцены: каркас растягивает его в k раз и вставляет град ударов (S.smash), см. «API для авторов сцен» в docs/vfx-contract.md.
 // Язык набора: под доской — звёздная глубина будущего. Глаз-ромб, красные черновики ходов, прицел из уголков,
 // вырезанная полоса кадра и склейка. Всё, что «предсказано», рисуется красным поверх звёзд.
-import { HIT, OUT, RED, SOFT, TAU, angle, art, ban, circle, crack, deg, dice, dot, mid, n1, path, polar, poly, px, rays, shape, star, stars, tail, text, tone } from '../vfx-scenes.js'
+import { HIT, OUT, RED, SOFT, art, circle, crack, deg, dice, n1, path, poly, px, rays, shape, star, stars, text, tone } from '../vfx-scenes.js'
 
 // Длительности, мс: полная длина сцены с хвостом, без замаха и града. loud — по нему считается sceneTime,
 // режим «пауза» останавливает часы у обеих программ. После выпуска изменение требует поднять PROTOCOL.
 // Постановка в мс сцены: умения ~950, развилка ~1400, прогноз сбылся и ответ ~980, выбор ~1300; в loud это ×1,6 плюс замах.
 export const dur = {
-  loud: { foresight0: 2300, forecastHit: 1800, foresight1: 2300, foresight2: 3400, forkAnswer: 1800, forkPick: 2300 },
-  full: { foresight0: 1500, forecastHit: 1300, foresight1: 1500, foresight2: 2200, forkAnswer: 1300, forkPick: 1650 }
+  loud: { foresight2: 3400, forkAnswer: 1800, forkPick: 2300 },
+  full: { foresight2: 2200, forkAnswer: 1300, forkPick: 1650 }
 }
 
 const INK = '#160E24', PALE = '#ff7d93'
@@ -32,21 +32,6 @@ export const sounds = {
   }
 }
 
-// ---------- общие приёмы набора ----------
-// Круг звёздной глубины радиуса r: тёмное небо и звёзды трёх размеров только внутри круга.
-function sky(r, n, seed) {
-  const d = dice(seed)
-  let out = ''
-  for (let i = 0; i < n; i++) { const [x, y] = polar(r * Math.sqrt(d()) * .95, d(0, TAU)); out += dot(x, y, [1.2, 2, 3.2][i % 7 ? i % 3 ? 0 : 1 : 2]) }
-  return circle(r, `fill="${INK}"`) + shape(out, 'fill="#fff"')
-}
-// Глубина раскрывается под фигурами за t0…t1 и закрывается к t2; медленно вращается.
-function well(S, x, y, r, t0, t1, t2, seed) {
-  const { T } = S, el = S.put(S.ground, x, y, sky(r, Math.round(r * r / 190), seed) + shape(tone(r, 17, r * .55), `fill="${RED}" opacity=".5"`) + circle(r, `fill="none" stroke="${INK}" stroke-width="14"`) + circle(r, `fill="none" stroke="${RED}" stroke-width="6"`))
-  T.show(el, t0, t2, 0, 220)
-  T.at(el, 'scale', 0, '0 0').to(el, 'scale', t0, t1, '1 1', OUT).to(el, 'scale', t2 - 220, t2, '.6 .6', 'ease-in').to(el, 'rotate', t0, t2, '50deg')
-  return el
-}
 // Линии скорости сходятся к точке и проворачиваются.
 function speed(S, x, y, t0, t1, seed, n = 30) {
   const { T } = S, el = S.put(S.trail, x, y, shape(rays(80, 540, n, seed, 9), `fill="${INK}" opacity=".55"`) + shape(rays(96, 480, Math.round(n / 2), seed + 1, 4), `fill="${RED}"`))
@@ -62,15 +47,6 @@ function rings(S, x, y, t, n = 3, len = 300, color = RED) {
     T.at(el, 'scale', 0, '.25 .25').to(el, 'scale', s0, s0 + len, `${k} ${k}`, OUT)
   }
 }
-// Прицел: четыре уголка слетаются к клетке и держатся до t1.
-function sight(S, x, y, t0, t1, w = 48) {
-  const { T } = S
-  for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    const c = `M${u * w} ${v * (w - 26)}V${v * w}H${u * (w - 26)}`, el = S.put(S.air, x, y, shape(c, `fill="none" stroke="${INK}" stroke-width="15" stroke-linecap="square"`) + shape(c, `fill="none" stroke="${RED}" stroke-width="7" stroke-linecap="square"`))
-    T.show(el, t0, t1, 0, 120)
-    T.at(el, 'translate', 0, px(u * 120, v * 120)).to(el, 'translate', t0, t0 + 120, px(0, 0), HIT)
-  }
-}
 // Красные ромбы-искры всплывают и покачиваются.
 function motes(S, x, y, n, t0, t1, seed, spread = 160) {
   const { T } = S, d = dice(seed)
@@ -80,155 +56,8 @@ function motes(S, x, y, n, t0, t1, seed, spread = 160) {
     T.run(el, s0, t1, k => ({ translate: px(Math.sin(k * 5 + i) * 12, -k * d(50, 120)), rotate: `${n1(k * d(-200, 200))}deg` }), 6)
   }
 }
-const X = (r, w = 8) => shape(`M${-r} ${-r}L${r} ${r}M${r} ${-r}L${-r} ${r}`, `stroke="${INK}" stroke-width="${w * 2}" stroke-linecap="round"`) + shape(`M${-r} ${-r}L${r} ${r}M${r} ${-r}L${-r} ${r}`, `stroke="${RED}" stroke-width="${w}" stroke-linecap="round"`)
 
 export const scenes = {
-  // ---------- предвидение ----------
-  // Прогноз: под чужой фигурой открывается будущее, прицел, красные черновики её ходов зачёркнуты, глаз сжимается в метку.
-  foresight0(S, p, t) {
-    const { T } = S, [x, y] = S.c(p.sq), end = t + 730, eye = [[-62, 0], [-34, -30], [0, -42], [34, -30], [62, 0], [34, 30], [0, 42], [-34, 30]], rhomb = [[-34, 0], [-17, -20], [0, -40], [17, -20], [34, 0], [17, 20], [0, 40], [-17, 20]]
-    T.event(t, 'sound', { kind: 'foreGlass', n: 6 })
-    well(S, x, y, 160, t, t + 220, t + 700, 7)
-    speed(S, x, y, t, t + 420, 11)
-    sight(S, x, y, t + 120, t + 680)
-    S.ink(x, y, t + 240, { r: 72, color: RED, lines: 20, dur: 80 })
-    rings(S, x, y, t + 245)
-    // Черновики будущих ходов разъезжаются от фигуры и зачёркиваются: глаз откроется только после них.
-    const base = angle([x, y], [400, 400])
-    ;[-.95, 0, .95].forEach((o, i) => {
-      const [u, v] = polar(96, base + o), s0 = t + 250 + i * 40
-      const echo = S.put(S.trail, x, y, mid(art(p.ch, 'vs-red')))
-      T.show(echo, s0, t + 690, 0, 120, .75)
-      T.to(echo, 'translate', s0, s0 + 140, px(u, v), OUT)
-      const cross = S.put(S.air, x + u, y + v, X(22))
-      T.show(cross, s0 + 170, t + 690, 0, 120)
-      T.at(cross, 'scale', 0, '2.2 2.2').to(cross, 'scale', s0 + 170, s0 + 220, '1 1', HIT)
-    })
-    T.event(t + 250, 'sound', { kind: 'swish', dur: 160 }).event(t + 420, 'sound', { kind: 'foreLock' })
-    // Глаз раскрывается над фигурой, в зрачке — она же в звёздах; потом сжимается в метку прогноза.
-    const box = S.put(S.air, x, y, `<g>${shape(path(eye), `fill="${RED}" stroke="${INK}" stroke-width="15" stroke-linejoin="round"`)}</g><g>${stars(-70, -60, 140, 120, 40, 3)}<g transform="translate(-50 -50)">${art(p.ch, 'vs-red')}</g><rect x="-70" y="-60" width="140" height="120" fill="url(#vs-hatch)" opacity=".6"/></g><path d="M0 -26V26" stroke="#fff" stroke-width="7"/>`)
-    const [rim, view, slot] = box.children
-    T.show(box, t + 520, null)
-    T.at(box, 'scale', 0, '1 .05').to(box, 'scale', t + 520, t + 600, '1 1', OUT).to(box, 'scale', t + 630, end - 10, '.34 .34', HIT).to(box, 'translate', t + 630, end - 10, px(33, -34), HIT)
-    T.at(view, 'clipPath', 0, poly(eye)).to(view, 'clipPath', t + 630, end - 10, poly(rhomb))
-    T.at(rim.firstChild, 'd', 0, `path("${path(eye)}")`).to(rim.firstChild, 'd', t + 630, end - 10, `path("${path(rhomb)}")`)
-    T.show(slot, end - 30, null, 30)
-    T.event(t + 520, 'sound', { kind: 'foreGlass', n: 3 }).event(end - 10, 'sound', { kind: 'stamp' })
-    motes(S, x, y, 8, t + 300, end + 200, 5)
-    return tail(S, p, end)
-  },
-
-  // Прогноз сбылся: метка летит по пройденному пути, бьёт в фигуру и запирает её скобами на ход.
-  forecastHit(S, p, t) {
-    if (p.move) t = S.move(p.move, t, 150)
-    const { T } = S, a = S.c(p.from), b = S.c(p.to), end = t + 820
-    T.event(t, 'sound', { kind: 'foreGlass', n: 4 })
-    well(S, ...b, 130, t, t + 200, t + 760, 13)
-    // Красная плёнка пути: копии фигуры на пройденных точках.
-    const spots = p.jump ? [0, 1] : [0, .33, .66, 1]
-    spots.forEach((k, i) => {
-      const el = S.put(S.trail, a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, mid(art(p.ch, 'vs-red')))
-      T.show(el, t + i * 60, t + 520, 0, 140, .45 + .12 * i)
-    })
-    if (!p.jump) {
-      const l = S.draw(S.line(a, b, `stroke="${RED}" stroke-width="8"`), t + 40, t + 240)
-      T.show(l.el, t + 40, t + 560, 0, 140)
-    }
-    // Метка-ромб догоняет фигуру по пути и врезается в неё.
-    const mark = S.put(S.air, 0, 0, shape('M-26 0L0 -34L26 0L0 34Z', `fill="${RED}" stroke="${INK}" stroke-width="8"`) + shape('M0 -18V18', 'stroke="#fff" stroke-width="6"'))
-    T.show(mark, t + 120, t + 340, 40, 0)
-    T.at(mark, 'translate', 0, px(a[0] + 34, a[1] - 34)).to(mark, 'translate', t + 120, t + 330, px(b[0], b[1] - 10), 'ease-in').at(mark, 'scale', 0, '1.3 1.3').to(mark, 'rotate', t + 120, t + 330, '360deg')
-    T.event(t + 120, 'sound', { kind: 'whoosh', dur: 210 })
-    speed(S, ...b, t + 140, t + 520, 17)
-    S.ink(b[0], b[1] + 10, t + 335, { r: 80, color: RED, lines: 22, dur: 90 })
-    rings(S, ...b, t + 340)
-    // Две скобы захлопываются вокруг основания, поперёк ложатся засовы.
-    for (const side of [-1, 1]) {
-      const el = S.put(S.air, b[0], b[1] + 28, shape(`M${side * 14} -20H${side * 42}V20H${side * 14}`, `fill="none" stroke="${INK}" stroke-width="16"`) + shape(`M${side * 14} -20H${side * 42}V20H${side * 14}`, `fill="none" stroke="${RED}" stroke-width="8"`))
-      T.show(el, t + 360, end, 0, 120)
-      T.at(el, 'translate', 0, px(side * 60, 0)).to(el, 'translate', t + 360, t + 430, px(0, 0), HIT)
-    }
-    T.event(t + 430, 'sound', { kind: 'foreLock' })
-    for (const k of [0, 1]) {
-      const bar = S.put(S.air, b[0], b[1] - 4 + k * 26, `<rect x="-52" y="-6" width="104" height="12" fill="${RED}" stroke="${INK}" stroke-width="4"/>`)
-      T.show(bar, t + 440 + k * 40, end, 0, 120)
-      T.at(bar, 'scale', 0, '0 1').to(bar, 'scale', t + 440 + k * 40, t + 500 + k * 40, '1 1', HIT)
-    }
-    // Фигура застывает: красная штриховка поверх, вздрагивает от удара.
-    const man = [...S.men.values()].find(m => m.sq === p.to)
-    if (man) T.to(man.body, 'translate', t + 335, t + 360, px(0, 6)).to(man.body, 'translate', t + 360, t + 440, px(0, 0), OUT)
-    const frost = S.put(S.air, ...b, mid(`<g style="opacity:.55">${art(p.ch, 'vs-red')}</g>`) + `<rect x="-42" y="-46" width="84" height="88" fill="url(#vs-hatch)" opacity=".35"/>`)
-    T.show(frost, t + 345, end, 60, 160)
-    // Знак пропуска хода раздувается над фигурой и садится в угол.
-    const skip = S.put(S.air, b[0] - 32, b[1] - 32, ban)
-    T.show(skip, t + 500, end + 120, 0, 160)
-    T.at(skip, 'scale', 0, '3 3').to(skip, 'scale', t + 500, t + 580, '1.4 1.4', HIT).to(skip, 'scale', t + 600, t + 700, '1 1', OUT)
-    T.event(t + 580, 'sound', { kind: 'stamp' })
-    motes(S, ...b, 8, t + 400, end + 120, 9, 120)
-    return end
-  },
-
-  // Вырезанный миг: поле взятия расходится над звёздами, кадр режут, взятая фигура собирается рядом, удар — в пустоту.
-  foresight1(S, p, t) {
-    const { T } = S, [x, y] = S.c(p.at), a = S.c(p.by.from), [u, v] = S.c(p.to), end = t + 700
-    // Доска краснеет, как старая плёнка.
-    const film = S.put(S.ground, 0, 0, `<rect width="800" height="800" fill="${RED}" opacity=".22"/><rect width="800" height="800" fill="url(#vs-hatch)" opacity=".12"/>`)
-    T.show(film, t, end, 200, 200)
-    // Клетки вокруг взятия расходятся, в щелях звёздная глубина.
-    const X0 = x - 150, Y0 = y - 150, deep = S.put(S.ground, 0, 0, `<g style="clip-path:${poly([[X0, Y0], [X0 + 300, Y0], [X0 + 300, Y0 + 300], [X0, Y0 + 300]])}">${stars(X0, Y0, 300, 300, 110, 5)}</g>`)
-    T.show(deep, t + 40, end, 0, 120)
-    for (let i = 0; i < 9; i++) {
-      const cu = x + (i % 3 - 1) * 100, cv = y + (Math.floor(i / 3) - 1) * 100
-      if (cu < 0 || cv < 0 || cu > 800 || cv > 800) continue
-      const light = ((cu - 50) / 100 + (cv - 50) / 100) % 2 === 0
-      const el = S.put(S.ground, cu, cv, `<rect x="-50" y="-50" width="100" height="100" style="fill:var(${light ? '--light' : '--dark'})"/><rect x="-50" y="-50" width="100" height="100" fill="none" stroke="${RED}" stroke-width="3" opacity=".8"/>`)
-      T.to(el, 'scale', t + 40, t + 200, '.8 .8', OUT).to(el, 'translate', t + 40, t + 200, px((i % 3 - 1) * 5, (Math.floor(i / 3) - 1) * 5), OUT)
-      T.to(el, 'scale', t + 560, end - 10, '1 1', HIT).to(el, 'translate', t + 560, end - 10, px(0, 0), HIT)
-    }
-    T.event(t, 'sound', { kind: 'foreGlass', n: 5 })
-    // Красная копия повторяет последнее движение атакующего.
-    const l = S.line(a, [x, y], `stroke="${RED}" stroke-width="8" opacity=".8"`)
-    S.draw(l, t + 140, t + 320)
-    T.show(l.el, t + 140, t + 600, 0, 140)
-    const near = [(x - a[0]) * .86, (y - a[1]) * .86], copy = S.put(S.air, ...a, mid(art(p.by.ch, 'vs-red')))
-    T.show(copy, t + 130, end, 30, 120, .9)
-    T.to(copy, 'translate', t + 150, t + 360, px(...near), 'ease-in')
-    T.event(t + 150, 'sound', { kind: 'whoosh', dur: 210 })
-    // Два лезвия смыкаются на поле взятия — миг вырезан.
-    for (const side of [-1, 1]) {
-      const el = S.put(S.air, x, y, shape(`M-56 ${side * 4}L56 ${side * 4}L0 ${side * 46}Z`, `fill="${RED}" stroke="${INK}" stroke-width="6" stroke-linejoin="round"`))
-      T.show(el, t + 220, t + 420, 0, 80)
-      T.at(el, 'translate', 0, px(0, side * 110)).to(el, 'translate', t + 220, t + 300, px(0, side * 10), HIT)
-    }
-    S.ink(x, y, t + 300, { r: 76, color: RED, lines: 22, dur: 85 })
-    T.event(t + 300, 'sound', { kind: 'foreLock' })
-    // Вырезанная полоса кадра: звёзды сквозь всю доску, раскрывается и смыкается.
-    const strip = S.put(S.air, x, 400, `<g style="clip-path:${poly([[-46, -400], [-18, -400], [30, 400], [2, 400]].map(([q, w]) => [q + 22, w]))}">${stars(-60, -400, 120, 800, 120, 8)}</g>` + shape('M-24 -400L24 400M4 -400L52 400', `stroke="${RED}" stroke-width="5"`))
-    T.show(strip, t + 290, t + 480, 0, 140)
-    T.at(strip, 'scale', 0, '0 1').to(strip, 'scale', t + 290, t + 380, '1 1', OUT)
-    // Взятая фигура собирается из красных осколков на соседнем поле.
-    S.man(p.man, p.ch, p.to)
-    const bits = S.shards(p.ch, p.to, 'vs-red')
-    S.gather(bits, [x, y], p.to, t + 310, t + 500, 15, 30)
-    for (const { el } of bits) T.at(el, 'opacity', t + 500, 0)
-    S.on(p.man, t + 500)
-    S.ink(u, v + 10, t + 500, { r: 60, color: '#fff', lines: 16, dur: 80 })
-    rings(S, u, v, t + 505, 2, 280)
-    speed(S, u, v, t + 420, t + 700, 19, 24)
-    // Удар копии приходится в пустоту.
-    const hit = angle(a, [x, y]), past = [x - a[0] + Math.cos(hit) * 26, y - a[1] + Math.sin(hit) * 26]
-    T.to(copy, 'translate', t + 400, t + 460, px(...past), HIT).to(copy, 'translate', t + 480, end - 30, px(x - a[0], y - a[1]), SOFT)
-    const miss = S.put(S.air, x, y, shape('M-50 22Q0 -56 50 -22Q4 -28 -50 22Z', `fill="${RED}" stroke="${INK}" stroke-width="3"`), deg(hit))
-    T.show(miss, t + 445, t + 600, 0, 90)
-    T.event(t + 450, 'sound', { kind: 'swish', dur: 120 })
-    motes(S, u, v, 7, t + 500, end + 160, 23, 110)
-    const done = tail(S, p, end)
-    const mark = S.put(S.air, u - 32, v - 32, ban)
-    T.show(mark, t + 560, done)
-    T.at(mark, 'scale', 0, '2.4 2.4').to(mark, 'scale', t + 560, t + 630, '1 1', HIT)
-    T.event(t + 630, 'sound', { kind: 'stamp' })
-    return done
-  },
 
   // Развилка: звёздное небо под доской, два красных черновика будущего, разрез и две полные позиции рядом.
   foresight2(S, p, t) {
@@ -381,9 +210,6 @@ export const scenes = {
 }
 
 export const words = {
-  foresight0: () => 'Прогноз: сходит — пропустит ещё ход',
-  forecastHit: () => 'Прогноз сбылся: фигура пропустит ход',
-  foresight1: () => 'Взятая фигура вернулась на соседнее поле',
   foresight2: () => 'Один ответ для обеих позиций',
   forkAnswer: () => 'Ответ сыгран на обеих досках',
   forkPick: p => `Сбылась позиция ${p.pick ? 'B' : 'A'}`

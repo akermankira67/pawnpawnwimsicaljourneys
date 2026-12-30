@@ -85,7 +85,6 @@ button.mb:hover .mb-board { filter: brightness(1.08); }
 .pw-t { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; }
 .pw-t b { font-size: 15px; } .pw-t span { color: var(--accent); font-size: 13px; }
 .pw-cd { color: var(--soft); font-size: 13px; } .pw-list .pw-cd + p:not(.pw-cd) { margin-top: 3px; }
-.pw-price { white-space: nowrap; letter-spacing: -.01em; }
 
 .sb { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 6px; border-radius: 12px; background: var(--raise); color: var(--text); font-size: 13px; font-weight: 400; white-space: nowrap; flex: none; }
 .sb .pw-ic { width: 16px; height: 16px; } button.sb:hover { background: #303c5b; }

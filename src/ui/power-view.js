@@ -3,21 +3,21 @@
 //   setBadge(key | null, { onClick? })           метка набора у игрока; null — закрытая карточка «Набор скрыт». У элемента есть:
 //       .key; .card — карточка внутри; .reveal(key, { calm? }) → Promise — раскрыть с переворотом 350 мс, calm — сменой кадра
 //       Сам элемент (обёртка) при раскрытии не меняется: на нём эффекты играют щелчок. Хранить его между перерисовками, а не создавать заново
-//   powerBar({ set, status, active, disabled, onStart(i) })   status[i] = { ready, wait, spent, why, loss?, need? }
-//   draftBar({ title, step, say, options:[{v,label}], onOption(v), onEnd, onBack, onCancel, onConfirm, note })   null — кнопки нет
+//   powerBar({ set, status, active, disabled, onStart(i) })   status[i] = { ready, wait, spent, why }
+//   draftBar({ title, step, say, options:[{v,label}], onOption(v), onEnd, endLabel?, onBack, onCancel, onConfirm, note })   null — кнопки нет
 //   effectsList([{ kind, text } | { kind, title, at, count }])   at: null — «клетка скрыта»; пустой список → пустой скрытый элемент
 //   ribbon([{ chars, flipped, last, caption, marked, onClick? }])
 //   curtain({ title, text, button, onReady })    поверх всего окна, убирает её тот, кто показал
 //   choiceCards([{ tag, title, chars, flipped, last, diff, button, onClick, disabled? }])
 //   setsDialog({ mine, foe, names? })            <dialog>, открывается сам; names = [заголовок, заголовок]
-//   Ещё: plural(n, один, два, пять) → «3 хода»; KIND — подписи видов умений; PRICES — цена фигур строкой
+//   Ещё: plural(n, один, два, пять) → «3 хода»; KIND — подписи видов умений; STAR — когда доступна звезда
 import { h, icon } from './dom.js'
 import { SETS, SET_KEYS } from '../core/sets.js'
 import { setIcon, powerIcon, effectIcon, hiddenIcon } from './power-icons.js'
 import { mini } from './mini.js'
 
 export const KIND = { before: 'до хода', instead: 'вместо хода', move: 'особый ход', reply: 'в начале хода' }
-export const PRICES = 'Пешка 1, конь и слон 3, ладья 5, ферзь 9'
+export const STAR = 'один раз за партию, с 8-го хода'
 export const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? few : many)
 const turns = n => plural(n, 'ход', 'хода', 'ходов')
 const pic = (html, cls = '') => h('span', { class: 'pw-ic ' + cls, html })
@@ -31,8 +31,7 @@ function powersOf(key) {
     pic(powerIcon(key, i)),
     h('div', {},
       h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
-      h('p', { class: 'pw-cd' }, p.star ? key==='spin'?'один раз после превращения':'один раз, после потерь на 13 очков' : 'снова через ' + turns(p.cd)),
-      p.star && key!=='spin' && h('p', { class: 'pw-cd pw-price' }, PRICES),
+      h('p', { class: 'pw-cd' }, p.star ? STAR : 'снова через ' + turns(p.cd)),
       h('p', {}, p.text)))))
 }
 
@@ -88,8 +87,8 @@ function stateOf(p, s) {
   if (!s) return { k: 'off', short: '', long: '' }
   if (s.spent) return { k: 'spent', short: 'использовано', long: 'Уже использовано в этой партии.', ic: CROSS }
   if (s.ready) return p.star ? { k: 'open', short: 'открыто', long: 'Открыто: можно применить один раз.', ic: CHECK } : { k: 'ready', short: 'готово', long: 'Готово.', ic: CHECK }
-  const shut = p.star && s.need > 0 && s.loss < s.need && !(s.wait > 0) && (!s.why || /^потери/i.test(s.why))
-  if (shut) return { k: 'shut', short: `${s.loss} из ${s.need}`, long: `Откроется, когда вы потеряете фигур на ${plural(s.need, 'очко', 'очка', 'очков')}, сейчас ${s.loss}. ${PRICES}.`, ic: LOCK, part: s.loss / s.need }
+  // Звезда ждёт 8-го собственного хода: до него — замок с числом оставшихся ходов.
+  if (p.star && s.wait > 0) return { k: 'shut', short: `через ${turns(s.wait)}`, long: `Звезда откроется на 8-м ходу, через ${turns(s.wait)}.`, ic: LOCK }
   if (s.wait > 0) return { k: 'wait', short: `ждать ${turns(s.wait)}`, long: `Будет доступно через ${turns(s.wait)}.`, ic: CLOCK }
   return { k: 'no', short: s.why ?? 'недоступно', long: (s.why ?? 'Сейчас недоступно').replace(/\.?$/, '.'), ic: CROSS }
 }
@@ -109,7 +108,7 @@ export function powerBar({ set, status = [], active = null, disabled = false, on
     const slot = h('div', { class: 'pw-slot' })
     const b = h('button', {
       type: 'button', class: `pw-b is-${st.k}${on ? ' on' : ''}`, 'data-state': st.k, 'aria-pressed': String(on), 'aria-disabled': can ? null : 'true',
-      'aria-label': `${p.name}${st.short ? ', ' + (st.k === 'shut' ? 'закрыто, потери ' : '') + st.short : ''}`, 'aria-description': `${p.text} ${st.long}`,
+      'aria-label': `${p.name}${st.short ? ', ' + (st.k === 'shut' ? 'закрыто, откроется ' : '') + st.short : ''}`, 'aria-description': `${p.text} ${st.long}`,
       // Недоступная кнопка остаётся в обходе с клавиатуры и по нажатию объясняет причину.
       onclick: () => { if (can) onStart?.(i); else slot.classList.toggle('show') },
       onblur: () => slot.classList.remove('show')
@@ -123,7 +122,7 @@ export function powerBar({ set, status = [], active = null, disabled = false, on
   return bar
 }
 
-export function draftBar({ title, step = null, say = '', options = null, onOption, onEnd = null, onBack = null, onCancel, onConfirm = null, note = '' }) {
+export function draftBar({ title, step = null, say = '', options = null, onOption, onEnd = null, endLabel = 'Завершить', onBack = null, onCancel, onConfirm = null, note = '' }) {
   return h('section', { class: 'dr', 'aria-label': title },
     h('header', {}, h('b', {}, title), step !== null && step !== '' && h('span', {}, typeof step === 'number' ? 'шаг ' + step : step)),
     say && h('p', { class: 'dr-say', role: 'status' }, say),
@@ -132,7 +131,7 @@ export function draftBar({ title, step = null, say = '', options = null, onOptio
     h('div', { class: 'dr-go' },
       onCancel && text('Отмена', onCancel),
       onBack && text('Шаг назад', onBack),
-      onEnd && text('Закончить', onEnd, onConfirm ? '' : 'main'),
+      onEnd && text(endLabel, onEnd, onConfirm ? '' : 'main'),
       onConfirm && text('Подтвердить', onConfirm, 'main')))
 }
 

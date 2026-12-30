@@ -11,7 +11,7 @@
 - знаки удара, штриховку и рамки рисовать свои, как требует исходный документ.
 
 ## Стык с экранами
-`src/ui/vfx-plan.js` — чистая функция без DOM: `plan({ before, after, rec, viewer }) → [{ id, ... }]`. before и after — состояния S движка, rec — запись хода. Сцены: ключ набора и номер (`pause0`…`parallel2`) плюс следствия: `boom`, `boomQuiet`, `forecastHit`, `effectEnd`, `gatePass`, `doubleMove`, `forkAnswer`, `forkPick`, `sideClose`, `gift`. Результат игры не рассчитывается, только сравниваются состояния.
+`src/ui/vfx-plan.js` — чистая функция без DOM: `plan({ before, after, rec, viewer }) → [{ id, ... }]`. before и after — состояния S движка, rec — запись хода. Сцены: ключ набора и номер (`pause0`…`magnet2`, все 81 умение; общая сцена умения строится по разнице позиций) плюс следствия: `boom`, `boomQuiet`, `effectEnd`, `aftermath`, `gatePass`, `forkAnswer`, `forkPick`, `sideClose`, `gift`. Результат игры не рассчитывается, только сравниваются состояния.
 `src/ui/vfx.js`:
 ```
 play({ before, after, rec, viewer:'w'|'b', board, boardB, settle }) → Promise
@@ -28,7 +28,7 @@ sfx.setVolume(0…1) · sfx.setMuted(bool) · sceneTime({ before, after, rec }) 
 Просмотр сцен для разработки: `src/lab.html` + `src/ui/vfx-lab.js`, собирается отдельно в `dist-lab/`, в игру и установщик не входит.
 
 ## API для авторов сцен
-Сцены лежат по модулям: `src/ui/scenes/<набор>.js` — `pause`, `repair`, `charge` (+ `boom`, `boomQuiet`), `shift`, `foresight` (+ `forecastHit`, `forkAnswer`, `forkPick`), `gates` (набор «Порталы», + `gatePass`), `gravity`, `parallel` (+ `doubleMove`, `gift`, `sideClose`); `scenes/common.js` — `reveal` и `effectEnd` (угасание метки любого набора). Модули собирает `scenes/index.js`; автор правит только свой файл.
+Сцены лежат по модулям: `src/ui/scenes/extra.js` — общая сцена всех умений, кроме особых; `charge.js` (`charge2`, `boom`, `boomQuiet`), `foresight.js` (`foresight2`, `forkAnswer`, `forkPick`), `gates.js` (`gatePass`), `parallel.js` (`parallel2`, `gift`, `sideClose`); `scenes/common.js` — `reveal` и `effectEnd` (угасание метки любого набора). Модули собирает `scenes/index.js`; автор правит только свой файл.
 
 Модуль экспортирует:
 ```

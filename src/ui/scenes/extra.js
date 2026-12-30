@@ -1,11 +1,20 @@
-// Локальные рисунки поверх общей шкалы: орбиты, режущие штрихи, волны, нити и частицы.
-import { EXTRA } from '../../core/extra.js'
-import { circle, shape, star, tone, HIT, OUT } from '../vfx-scenes.js'
+// Общая сцена умения для всех наборов: печать набора, следы сдвигов, возвращения и снятия, узор на затронутых клетках,
+// затем обычный ход очереди, если он есть. Локальные рисунки поверх общей шкалы: орбиты, штрихи, волны, нити и частицы.
+import { SETS } from '../../core/sets.js'
+import { circle, shape, star, tone, HIT, OUT, TINT } from '../vfx-scenes.js'
 import { setIcon } from '../power-icons.js'
 
 export const scenes = {}, dur = { loud:{}, full:{} }, words = {}
 const ink = '#17111f'
 const strokes = {
+  pause:'M-9 -40V-90M9 -40V-90',
+  repair:'M0 -30L-12 -60 0 -96 12 -60Z',
+  charge:'M6 -96L-10 -60H6L-6 -28',
+  shift:'M-20 -40H20V-70H-20ZM-8 -70V-96H28V-70',
+  foresight:'M-26 -64Q0 -92 26 -64Q0 -36 -26 -64M0 -70a6 6 0 1 1 1 0',
+  gates:'M-16 -34V-70A16 16 0 0 1 16 -70V-34',
+  gravity:'M0 -96V-36M-14 -50L0 -36 14 -50',
+  parallel:'M-22 -40V-82H10V-40ZM-10 -82V-96H22V-54H10',
   precision:'M0 -24L-7 -50 0 -95 7 -50Z',
   blade:'M-40 36Q-25 -55 65 -84Q-18 -32 -40 36Z',
   flame:'M0 -28Q-36 -50 -3 -100Q-6 -68 14 -75Q26 -40 0 -28',
@@ -27,7 +36,7 @@ const strokes = {
   magnet:'M0 -88V-32M-15 -48L0 -32 15 -48'
 }
 function trace(S,key,i,s,t) {
-  const {T}=S, [x,y]=S.c(s), color=EXTRA[key].color
+  const {T}=S, [x,y]=S.c(s), color=TINT[key]
   const n=key==='web'?6:4+i*2
   const motif=Array.from({length:n},(_,j)=>'<g transform="rotate('+360*j/n+')">'+
     shape(strokes[key], 'fill="none" stroke="'+ink+'" stroke-width="9"')+
@@ -43,35 +52,44 @@ function trace(S,key,i,s,t) {
   T.show(flare,t+250,t+420,25,90)
   T.at(flare,'scale',0,'.2').to(flare,'scale',t+250,t+325,'1.1',HIT)
 }
-for (const [key,set] of Object.entries(EXTRA)) set.powers.forEach((spec,i)=>{
+for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
   const id=key+i
-  dur.full[id]=i===2?1500:1150
+  // Звёздное «Откат» и «Боковая линия», «Развилка» — свои сцены в модулях наборов.
+  if (['charge2','parallel2','foresight2'].includes(id)) return
+  // Полные длины с замахом: постановка до ~800 мс сцены (звезда ~980), вместе с обычным ходом после умения.
+  dur.full[id]=i===2?1550:1200
   dur.loud[id]=i===2?2600:2100
-  words[id]=()=>[spec.name]
+  // Мина тайная: о ней сцена молчит даже для владельца.
+  words[id]=()=>(id==='charge0'?[]:[spec.name])
   scenes[id]=(S,p,t)=>{
-    const {T}=S, pts=p.squares??[p.to??p.sq]
+    const {T}=S, color=TINT[key], pts=p.squares??[]
     const end=t+(i===2?520:340)
-    const [x,y]=S.c(p.from??pts[0])
+    T.event(t,'sound',{kind:'whoosh',dur:220}).event(end,'sound',{kind:'stamp'})
+    // Чужая мина: на доске только сам ход.
+    if (p.id==='charge0' && !p.own) return p.move ? S.move(p.move,end,150) : end
+    const at=p.move?.from ?? pts[0]
+    const [x,y]=at===undefined ? [400,400] : S.c(at)
     const glyph=setIcon(key).replace(/^<svg[^>]*>|<\/svg>$/g,'')
-    const seal=S.put(S.air,x,y,circle(34,'fill="'+ink+'" stroke="'+set.color+'" stroke-width="4"')+
-      '<g transform="translate(-24 -24) scale(2)" fill="none" stroke="'+set.color+'" stroke-width="1.8">'+glyph+'</g>')
+    const seal=S.put(S.air,x,y,circle(34,'fill="'+ink+'" stroke="'+color+'" stroke-width="4"')+
+      '<g transform="translate(-24 -24) scale(2)" fill="none" stroke="'+color+'" stroke-width="1.8">'+glyph+'</g>')
     T.show(seal,t,end,65,100)
     T.at(seal,'scale',0,'1.4').to(seal,'scale',t,t+190,'.85',OUT)
-    T.event(t,'sound',{kind:'whoosh',dur:220}).event(end,'sound',{kind:'stamp'})
     const {moved,gone,back}=p.delta
     // Общая метка времени для всех участников массового сдвига.
     for (const m of moved) {
       const [a,b]=S.c(m.from), [u,v]=S.c(m.to)
-      const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+set.color+'" stroke-width="9" stroke-dasharray="16 7"'))
+      const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+color+'" stroke-width="9" stroke-dasharray="16 7"'))
       T.show(trail,end-200,end+180,60,130)
       S.slide(m.id,m.to,end-200,end)
       if (m.as!==m.ch) S.turn(m.id,m.as,end)
     }
-    if (p.smash) S.smash(gone.map(m=>m.id),end)
+    if (p.smash) S.smash(p.smash[0],end)
     for (const m of gone) S.off(m.id,end+1)
     for (const m of back) materialize(S,m,end)
     pts.forEach((s,j)=>trace(S,key,i,s,end-250+Math.min(j,5)*16))
-    return end+420
+    // Обычный ход очереди — после умения.
+    const done=p.move ? (S.move(p.move,end+60,180) ?? end+240) : end
+    return Math.max(end+420,done+160)
   }
 })
 function materialize(S,m,t) {

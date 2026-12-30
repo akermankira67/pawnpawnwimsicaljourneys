@@ -84,4 +84,5 @@ const unknown = ring(12, 12, 8) + line('M9.5 9.5a2.5 2.5 0 1 1 2.5 3v1.5M12 17v.
 export const hiddenIcon = () => svg(line('M3 5.5h18v13H3zM3.5 6L12 13l8.5-7'))
 export const setIcon = key => svg(SET[key] ?? unknown)
 export const powerIcon = (key, i) => svg(POWER[key]?.[i] ?? unknown)
-export const effectIcon = kind => svg(EFFECT[kind] ?? unknown)
+// Метка набора «<набор>.<имя>» без своего рисунка — значок набора.
+export const effectIcon = kind => svg(EFFECT[kind] ?? SET[String(kind).split('.')[0]] ?? unknown)

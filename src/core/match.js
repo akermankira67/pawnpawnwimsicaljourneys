@@ -34,7 +34,7 @@ const SALT = /^[\w-]{1,64}$/
 const FIELDS = ['m', 'p', 'k', 't', 'r', 'c', 'b', 'h', 's', 'x', 'v', 'reveal']
 const isMove = x => typeof x === 'string' && MOVE.test(x)
 const isId = x => (Number.isInteger(x) && x > 0 && x < 1000) || (typeof x === 'string' && /^[A-Za-z0-9]{1,8}$/.test(x))
-const isPick = x => (Number.isInteger(x) && x >= 0 && x < 64) || x === 'n' || x === 'b' || isMove(x)
+const isPick = x => (Number.isInteger(x) && x >= 0 && x < 64) || isMove(x) || (typeof x === 'string' && /^[a-z0-9]{1,8}$/.test(x))
 export const validSet = k => typeof k === 'string' && Object.hasOwn(SETS, k)
 const isReveal = r => plain(r) && validSet(r.set) && typeof r.s === 'string' && SALT.test(r.s)
 const plain = x => !!x && typeof x === 'object' && !Array.isArray(x)
@@ -44,18 +44,21 @@ export function cleanAct(act) {
   if (typeof act === 'string') act = { m: act }
   if (!plain(act)) return null
   const keys = Object.keys(act).filter(f => act[f] !== undefined), has = f => keys.includes(f)
-  if (keys.some(f => !FIELDS.includes(f)) || ['m', 'p', 't', 'r', 'c'].filter(has).length !== 1) return null
+  // Перенос с доски B идёт вместе с обычным ходом: { t: [id, id?], m }.
+  const forms = ['m', 'p', 't', 'r', 'c'].filter(has)
+  if (keys.some(f => !FIELDS.includes(f)) || (forms.length !== 1 && !(forms.length === 2 && has('t') && has('m')))) return null
   if (['m', 'r', 'b'].some(f => has(f) && !isMove(act[f]))) return null
-  if (has('t') && !isId(act.t)) return null
+  if (has('t') && (!has('m') || !Array.isArray(act.t) || act.t.length < 1 || act.t.length > 2 || !act.t.every(isId))) return null
   if (['c', 'x'].some(f => has(f) && act[f] !== 0 && act[f] !== 1)) return null
   if (has('p') !== has('k') || (has('h') && (act.p !== 0 || typeof act.h !== 'string' || !HASH.test(act.h)))) return null
-  if (has('s') && (!has('h') || typeof act.s !== 'string' || !SALT.test(act.s))) return null
+  if (has('s') && (!has('p') || typeof act.s !== 'string' || !SALT.test(act.s))) return null
   if (has('reveal') && (!has('p') || !isReveal(act.reveal))) return null
   const out = {}
   for (const f of keys) out[f] = act[f]
+  if (has('t')) out.t = [...act.t]
   if (has('p')) {
     const k = act.k
-    if (![0, 1, 2].includes(act.p) || !Array.isArray(k) || k.length < 1 || k.length > 4) return null
+    if (![0, 1, 2].includes(act.p) || !Array.isArray(k) || k.length < 1 || k.length > 16) return null
     for (let i = 0; i < k.length; i++) if (!isPick(k[i]) && !(i === 0 && k[0] === null && has('h'))) return null
     out.k = [...k]
     if (has('reveal')) out.reveal = { set: act.reveal.set, s: act.reveal.s }
@@ -267,7 +270,7 @@ export function undoTo(m, color) {
   if (to < 0 || !m.power) return to < 0 ? null : to
   const { fork, side, gift } = current(m)
   if (fork || side || gift || needOf(m).length) return null
-  const usual = ({ act, c }, i) => c === (i ? other(color) : color) && typeof act.m === 'string' && !act.m.endsWith('@') && act.b === undefined && act.x !== 1
+  const usual = ({ act, c }, i) => c === (i ? other(color) : color) && typeof act.m === 'string' && !act.m.endsWith('@') && act.b === undefined && act.t === undefined && act.x !== 1
   return m.moves.slice(to).every(usual) ? to : null
 }
 

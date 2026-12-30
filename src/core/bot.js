@@ -87,7 +87,7 @@ export class Board {
     this.uHalf = new Int16Array(n); this.uHH = new Int32Array(n); this.uHL = new Int32Array(n); this.uTagF = new Uint8Array(n); this.uTagC = new Uint8Array(n); this.uBoom = new Int8Array(n); this.uPiece = new Int8Array(n)
     // Повторения: ключи партии и текущего пути.
     this.repH = new Int32Array(1024); this.repL = new Int32Array(1024); this.repN = 0; this.repBase = 0
-    // Риск чужой скрытой мины: штраф стороне riskSide за взятие пешки.
+    // Риск чужой скрытой мины: штраф стороне riskSide за взятие любой фигуры соперника.
     this.risk = 0; this.riskSide = 0; this.uRisk = new Int32Array(n); this.bias = 0
   }
   static from(chars, turn, castling, ep, half) {
@@ -234,7 +234,7 @@ export class Board {
     if (cap) {
       this.xor(cap, capSq); b[capSq] = 0
       if (this.tag[capSq]) this.setTag(capSq, 0)
-      if (this.risk && side === this.riskSide && (cap === P_ || cap === -P_) && piece * side !== K_) this.bias -= (this.risk * VAL[piece * side]) >> 8
+      if (this.risk && side === this.riskSide && piece * side !== K_) this.bias -= (this.risk * VAL[piece * side]) >> 8
     }
     const tf = this.tag[from]
     if (tf) this.setTag(from, 0)
@@ -676,13 +676,8 @@ export function maskFor(S, color) {
   const hide = pos => (pos?.fx?.some(f => f.kind === 'mine' && f.owner === foe && (f.pid !== null || f.s !== undefined))
     ? { ...pos, fx: pos.fx.map(f => { if (f.kind !== 'mine' || f.owner !== foe) return f; const { s, ...rest } = f; return { ...rest, pid: null } }) }
     : pos)
-  const view = pos => {
-    const q=hide(pos)
-    if (!q.fx.some(f=>f.concealed && f.owner===foe)) return q
-    return {...q,fx:q.fx.map(f=>f.concealed && f.owner===foe?{...f,cells:[]}:f)}
-  }
   return {
-    ...S, pos: view(S.pos), line: S.line.map(x => ({ ...x, pos: view(x.pos) })),
+    ...S, pos: hide(S.pos), line: S.line.map(x => ({ ...x, pos: hide(x.pos) })),
     sets: S.shown?.[foe] ? S.sets : { ...S.sets, [foe]: null }
   }
 }
@@ -708,19 +703,21 @@ function boardOfPos(pos, S, color, rescue = null) {
     if (s >= 0) x.setTag(s, 1)
   }
   if (rescue) for (const id of rescue) { const s = pos.at.indexOf(+id); if (s >= 0) x.setTag(s, x.tag[s] | 2) }
-  // Чужая скрытая мина: взятие пешки рискованно в доле 1 / число его пешек.
+  // Чужая скрытая мина может стоять на любой его фигуре: взятие рискованно в доле 1 / число его фигур без короля.
   const foe = other(color), hidden = (pos.fx ?? []).some(f => f.kind === 'mine' && f.owner === foe && f.pid === null && alive(S, f))
   if (hidden) {
-    const n = Object.values(pos.pc).filter(p => p.c === foe && p.o === 'p' && !p.fate).length
+    const n = foeMen(pos, foe)
     if (n) { x.risk = Math.round(256 / n); x.riskSide = color === 'w' ? 1 : -1 }
   }
   x.pushRep()
   return x
 }
+// Живые фигуры стороны на доске, кроме короля: кандидаты на скрытую мину.
+const foeMen = (pos, foe) => pos.at.reduce((n, id) => n + (id && pos.pc[id].c === foe && pos.pc[id].t !== 'k' ? 1 : 0), 0)
 const mineRisk = (S, color) => {
   const foe = other(color), f = S.pos.fx.find(f => f.kind === 'mine' && f.owner === foe && alive(S, f))
   if (!f) return 0
-  const n = Object.values(S.pos.pc).filter(p => p.c === foe && p.o === 'p' && !p.fate).length
+  const n = foeMen(S.pos, foe)
   return n ? 1 / n : 0
 }
 // Фигуры, которые можно спасти со второй доски: взяты на A, живы на B того же вида.
@@ -783,7 +780,7 @@ function powerJob({ state, color, level, budgetMs, seed, reveal = null, shortlis
     if (St.fork && !St.fork.reply) return St.fork.replies.map(r => ({ r }))
     if (St.fork) return [{ c: 0 }, { c: 1 }]
     const out = P.legal(St.pos, foe).sort((a, b) => (b.cap ? 1 : 0) - (a.cap ? 1 : 0)).map(m => withB(St, { m: m.str }))
-    if (St.gift?.by === foe) for (const g of P.giftOptions(St)) out.push({ t: g.id })
+    if (St.gift?.by === foe) out.push(...giftActs(St, 2))
     return out
   }
   // Ценность после действия бота (alpha-beta, ход соперника — минимум).
@@ -816,21 +813,30 @@ function powerJob({ state, color, level, budgetMs, seed, reveal = null, shortlis
   const add = (act, extra = 0, tag = null) => {
     const full = withB(S, act), done = play(S, full)
     if (!done) return
-    const adj = extra - (done.need ? Math.round(mineRisk(S, color) * 0.85 * capturerValue(S, act)) : 0)
+    const adj = extra - (done.need ? Math.round(mineRisk(S, color) * capturerValue(S, act, done.S)) : 0)
     cands.push({ act: full, S: done.S, adj, v: -INF, tag })
   }
   if (S.fork && !S.fork.reply) S.fork.replies.forEach(r => add({ r }))
   else if (S.fork) [0, 1].forEach(c => add({ c }))
   else {
     for (const m of legalNow) add({ m: m.str })
-    for (const g of P.giftOptions(S)) add({ t: g.id }, 30, 'gift')
+    for (const act of giftActs(S, L.width - 2)) add(act, 30, 'gift')
     const set = S.sets[color]
     if (set) {
-      const st = P.status(S, color)
+      const st = P.status(S, color), gen = start + budget * 0.35
       for (let i = 0; i < 3; i++) {
         if (!st[i]?.ready) continue
-        const def = SETS[set].powers[i], cost = def.star ? 70 : 6 + 3 * def.cd
-        for (const k of leaves(S, i, L)) add({ p: i, k }, powerBonus(S, color, set, i, k) - cost, `${set}:${i}`)
+        const def = SETS[set].powers[i], cost = i === 2 ? 70 : 6 + 3 * (def.cd ?? 4)
+        // Перебор вариантов делим поровну между готовыми умениями: всего не больше трети бюджета.
+        for (const k of leaves(S, i, L, Math.min(gen, Date.now() + budget * 0.12))) {
+          const n = cands.length
+          add({ p: i, k }, 0, `${set}:${i}`)
+          const c = cands[n]
+          if (!c) continue
+          // Бесплатное действие (без активации) не тратит таймеры: и платы за него нет.
+          const free = c.S.led.lock[color] === S.led.lock[color] && c.S.led.spent[color] === S.led.spent[color]
+          c.adj += powerBonus(S, color, set, i, k, c.S) - (free ? 0 : cost)
+        }
       }
     }
   }
@@ -893,84 +899,118 @@ function powerJob({ state, color, level, budgetMs, seed, reveal = null, shortlis
   }
   return job
 }
-const capturerValue = (S, act) => {
-  const str = act.m ?? (Array.isArray(act.k) ? act.k.find(x => typeof x === 'string') : null)
+// Строка обычного хода среди выборов ('e2e4', 'e7e8q'), а не короткая опция.
+const isMove = x => typeof x === 'string' && /^[a-h][1-8][a-h][1-8]/.test(x)
+// Цена взявшей фигуры: та, что после действия стоит на клетке, куда пришёл последний обычный ход
+// (перед ним умение могло переставить фигуру, поэтому смотрим итоговую позицию; ход через ворота — по выходу).
+const capturerValue = (S, act, after) => {
+  const str = act.m ?? (Array.isArray(act.k) ? act.k.findLast(isMove) : null)
   if (!str) return 0
-  const t = S.pos.pc[S.pos.at[C.parseSq(str.slice(0, 2))]]?.t
+  const m = P.legal(S.pos, S.pos.turn).find(x => x.str === str)
+  const id = m ? m.id : after.pos.at[C.parseSq(str.slice(2, 4))]
+  const t = (after.pos.pc[id] ?? S.pos.pc[id])?.t
   return t && t !== 'k' ? VAL[TYPE[t]] : 0
 }
 
-// Добавки за то, чего не видит короткий расчёт: мина у атакованной пешки, прогноз на фигуру под ударом и т.п.
-function powerBonus(S, color, set, i, k) {
-  const foe = other(color), board = P.chars(S.pos, { effective: true }), hit = (sq, by) => C.isAttacked(board, sq, by)
-  if (set==='speed' && i===1) return S.pos.tempo?.[color]?0:42
-  if (set==='calamity' && i===0) return hit(k[0],foe)?48:0
-  if (set==='shelter' && i===1) return hit(k[0],foe)?40:8
-  if (set==='haze' && i===1) return [0,1,8,9].reduce((v,d)=>{
-    const man=S.pos.pc[S.pos.at[k[0]+d]]
-    return !man || man.t==='k'?v:v+(man.c===foe?1:-1)*VAL[TYPE[man.t]]*.08
-  },0)
-  if (set === 'charge' && i === 0) return 15 + (hit(k[0], foe) ? 60 : 0)
-  if (set === 'foresight' && i === 0) return hit(k[0], color) ? 35 : 5
-  if (set === 'gates' && i === 1) return 10
-  if (set === 'parallel' && i === 1) {
-    // Пешка будет ходить как конь или слон два хода: ценно, если ей есть кого атаковать.
-    const s0 = k[0], b2 = board.slice()
-    b2[s0] = color === 'w' ? k[1].toUpperCase() : k[1]
-    let n = 0
-    for (let q = 0; q < 64; q++) if (b2[q] && C.colorOf(b2[q]) === foe && b2[q].toLowerCase() !== 'p' && attacksFrom(b2, s0, q)) n++
-    return n * 20
+// Перенос с доски B: { t: [ids], m } — одна или две фигуры, затем один из лучших обычных ходов.
+function giftActs(St, width) {
+  const opts = P.giftOptions(St)
+  if (!opts.length) return []
+  const groups = opts.map(g => [g.id])
+  for (let i = 0; i < opts.length; i++) for (let j = i + 1; j < opts.length; j++) groups.push([opts[i].id, opts[j].id])
+  const out = []
+  for (const ids of groups) {
+    const q = P.giftPos(St, ids)
+    if (!q) continue
+    const list = P.legal(q, q.turn)
+    for (const m of rankMoves(q, list).slice(0, Math.max(1, width))) out.push({ t: ids, m })
   }
+  return out
+}
+
+// Добавки за то, чего не видит расчёт на обычной доске: метки и ловушки, которые сработают позже.
+// Уничтожения, перемещения и возвраты фигур бот оценивает сам по позиции после действия.
+function powerBonus(S, color, set, i, k, after) {
+  const foe = other(color), board = P.chars(S.pos), cell = Number.isInteger(k[0]) ? k[0] : -1
+  const hit = (sq, by) => sq >= 0 && C.isAttacked(board, sq, by)
+  const value = sq => { const p = sq >= 0 && S.pos.pc[S.pos.at[sq]]; return p ? VAL[TYPE[p.t]] : 0 }
+  if (set === 'charge' && i === 0) return 15 + (hit(cell, foe) ? Math.min(60, value(cell) / 4) + 20 : 0)
+  if (set === 'calamity' && i === 0) return hit(cell, foe) ? 48 : 4
+  if (set === 'calamity' && i === 1) return hit(cell, foe) ? 40 : 6
+  if (set === 'shelter' && i === 1) return hit(cell, foe) ? 40 : 8
+  if (set === 'foresight' && i === 0) return 10 + Math.min(40, value(cell) / 12)
+  if (set === 'speed' && i === 1) return (S.pos.fx.find(f => f.kind === 'speed.tokens' && f.owner === color)?.n ?? 0) ? 6 : 42
   if (set === 'parallel' && i === 2) {
     // Боковая линия ценна, если на второй доске жив взятый у нас конь или слон.
     const c = S.line.findLast(x => x.c === color)
     return c && Object.entries(c.pos.pc).some(([id, p]) => p.c === color && !p.fate && 'nb'.includes(p.t) && S.pos.pc[id]?.fate === 'captured') ? 160 : 0
   }
-  return 0
-}
-// Бьёт ли фигура с клетки a клетку b (на доске букв).
-function attacksFrom(board, a, b) {
-  const t = board[a].toLowerCase(), df = (b & 7) - (a & 7), dr = (b >> 3) - (a >> 3)
-  if (t === 'n') return (Math.abs(df) === 1 && Math.abs(dr) === 2) || (Math.abs(df) === 2 && Math.abs(dr) === 1)
-  if (t !== 'b' || Math.abs(df) !== Math.abs(dr) || !df) return false
-  const sf = Math.sign(df), sr = Math.sign(dr)
-  for (let i = 1; i < Math.abs(df); i++) if (board[a + (sr * 8 + sf) * i]) return false
-  return true
+  // Остальные новые свои метки (ворота, стены, заморозки и т.п.): небольшая добавка.
+  const was = new Set(S.pos.fx.map(f => f.eid))
+  const fresh = after.pos.fx.filter(f => f.owner === color && !was.has(f.eid) && f.kind !== 'mine').length
+  return Math.min(30, fresh * 10)
 }
 
-// Варианты умения: идём по узлам next() и на каждом шаге оставляем несколько лучших выборов.
-function leaves(S, i, L) {
+// Варианты умения: идём по узлам next() и на каждом уровне оставляем несколько лучших выборов.
+// Выборов бывает до 16 (серии), поэтому глубже третьего шага ширина сужается, а число вызовов ограничено.
+function leaves(S, i, L, until = Infinity) {
   const out = [], cap = L.leaves
-  const walk = picks => {
-    if (out.length >= cap || picks.length > 4) return
+  let calls = 0
+  const walk = (picks, quota) => {
+    if (quota <= 0 || out.length >= cap || picks.length > 16 || calls > cap * 12 || (calls > 1 && Date.now() > until)) return
+    calls++
     const node = P.next(S, i, picks)
     if (!node) return
     if (node.done) { if (picks.length) out.push(picks); return }
-    if (node.end && picks.length) out.push(picks)
+    let left = quota
+    if (node.end && picks.length) { out.push(picks); left-- }
+    if (picks.length >= 16) return
+    const width = picks.length < 3 ? L.width : Math.max(1, L.width - 3)
     let opts = []
-    if (node.mv) opts = rankMoves(node.pos, node.mv).slice(0, Math.max(2, L.width - 1))
-    else if (node.sq) opts = rankSquares(S, node).slice(0, L.width)
-    if (node.opt) opts = [...node.opt.map(o => o.v),...opts]
-    for (const o of opts) walk([...picks, o])
+    if (node.mv) opts = rankMoves(node.pos, node.mv).slice(0, Math.max(2, width - 1))
+    else if (node.sq) opts = rankSquares(S, node).slice(0, width)
+    if (node.opt) opts = [...node.opt.map(o => o.v), ...opts]
+    for (let j = 0; j < opts.length && left > 0; j++) {
+      const share = Math.ceil(left / (opts.length - j)), before = out.length
+      walk([...picks, opts[j]], share)
+      left -= out.length - before
+    }
   }
-  walk([])
+  walk([], cap)
   return out
 }
 // Лучшие ходы по короткому тихому поиску на быстрой доске. Ходы через ворота — первыми.
+// Оценки кэшируются по позиции; на одну позицию — не дольше нескольких миллисекунд, остальное — статикой.
+const RANKED = new WeakMap()
 function rankMoves(pos, list) {
-  const s = searcher(), x = Board.from(P.chars(pos), pos.turn, pos.rights ?? '', pos.ep?.sq ?? -1, 0)
-  const legal = x.legal(), keep = s.deadline
-  s.deadline = Infinity
+  let memo = RANKED.get(pos)
+  if (!memo) RANKED.set(pos, memo = new Map())
+  const s = searcher(), keep = [s.deadline, s.stopped], fresh = () => Board.from(P.chars(pos), pos.turn, pos.rights ?? '', pos.ep?.sq ?? -1, 0)
+  let x = fresh()
+  const legal = x.legal(), stop = Date.now() + 8
+  s.deadline = stop
   const scored = list.map(m => {
     if (m.exit !== undefined) return { str: m.str, v: 1e5 }
+    if (memo.has(m.str)) return { str: m.str, v: memo.get(m.str) }
     const f = legal.find(z => moveUci(z) === m.str)
     if (!f) return { str: m.str, v: -1e5 }
-    x.make(f)
-    const v = -s.quiesce(x, -INF, INF, 1)
-    x.unmake(f)
+    let v
+    try {
+      x.make(f)
+      v = Date.now() > stop ? -x.evaluate() : -s.quiesce(x, -INF, INF, 1)
+      x.unmake(f)
+    } catch (e) {
+      if (!(e instanceof Abort)) throw e
+      // Доска осталась посреди расчёта: собираем заново и берём статику.
+      x = fresh()
+      x.make(f)
+      v = -x.evaluate()
+      x.unmake(f)
+    }
+    memo.set(m.str, v)
     return { str: m.str, v }
   })
-  s.deadline = keep
+  ;[s.deadline, s.stopped] = keep
   return scored.sort((a, b) => b.v - a.v).map(e => e.str)
 }
 // Клетки по простым признакам: ценные и атакованные фигуры, близость к чужому королю, достижимость своими фигурами.

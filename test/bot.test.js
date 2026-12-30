@@ -87,12 +87,16 @@ function randomAct(S) {
   if (S.fork) return S.fork.reply ? { c: rnd(2) } : { r: S.fork.replies[rnd(S.fork.replies.length)] }
   const withB = act => (S.side ? { ...act, b: P.legal(S.side.pos, S.side.pos.turn)[rnd(P.legal(S.side.pos, S.side.pos.turn).length)].str } : act)
   const gift = P.giftOptions(S)
-  if (gift.length && rnd(2)) return { t: gift[0].id }
+  if (gift.length && rnd(2)) {
+    // Перенос с доски B: фигуры, затем обычный ход из позиции после переноса.
+    const q = P.giftPos(S, [gift[0].id]), L = q && P.legal(q, c)
+    if (L?.length) return { t: [gift[0].id], m: L[rnd(L.length)].str }
+  }
   if (rnd(10) < 4) {
     const i = rnd(3)
     if (P.status(S, c)[i]?.ready) {
       const k = []
-      for (let step = 0; step < 4; step++) {
+      for (let step = 0; step < 16; step++) {
         const node = P.next(S, i, k)
         if (!node) break
         if (node.done || (node.end && rnd(2))) return withB({ p: i, k })
@@ -108,7 +112,7 @@ function randomAct(S) {
 const randomPower = n => {
   const out = []
   while (out.length < n) {
-    let S = P.newGame({ sets: { w: SET_KEYS[rnd(8)], b: SET_KEYS[rnd(8)] }, unlock: rnd(3) > 0 })
+    let S = P.newGame({ sets: { w: SET_KEYS[rnd(SET_KEYS.length)], b: SET_KEYS[rnd(SET_KEYS.length)] }, unlock: rnd(3) > 0 })
     const len = 2 + rnd(50)
     for (let i = 0; i < len && !S.result; i++) {
       const act = randomAct(S), done = act && P.apply(S, act)
@@ -131,6 +135,39 @@ test('200 случайных позиций с умениями: каждое д
   assert.ok(Object.keys(used).length > 3, JSON.stringify(used))
 })
 
+// Каждый из наборов: случайная партия с unlock, после восьмого хода бот за владельца набора несколько раз выбирает действие.
+test('все наборы: бот выбирает допустимое действие и укладывается во время', () => {
+  const used = {}
+  for (const [n, set] of SET_KEYS.entries()) {
+    const color = n % 2 ? 'b' : 'w', foeSet = SET_KEYS[(n * 7 + 3) % SET_KEYS.length]
+    let S = P.newGame({ sets: color === 'w' ? { w: set, b: foeSet } : { w: foeSet, b: set }, unlock: true })
+    let turns = 0
+    for (let ply = 0; ply < 60 && turns < 4; ply++) {
+      // Партия кончилась раньше времени: начинаем новую, пока бот не походит хотя бы раз.
+      if (S.result) { if (turns) break; S = P.newGame({ sets: S.sets, unlock: true }) }
+      const c = P.toAct(S)
+      let act
+      if (c === color && S.led.played[c] >= 8) {
+        const t = Date.now(), r = think({ kind: 'power', state: S, color, level: ['normal', 'hard', 'easy'][turns % 3], budgetMs: 60, seed: n * 10 + turns })
+        assert.ok(Date.now() - t < 2000, `${set}: ${Date.now() - t} мс`)
+        assert.ok(r?.act, `${set}: нет действия`)
+        act = r.act
+        if (r.power) used[r.power] = (used[r.power] ?? 0) + 1
+        turns++
+        const out = P.apply(S, act)
+        assert.ok(out?.S, `${set}: недопустимо ${JSON.stringify(act)}`)
+        S = out.need ? P.apply(S, { ...act, x: 0 }).S : out.S
+        continue
+      }
+      act = randomAct(S)
+      const out = act && P.apply(S, act)
+      S = out?.S ?? P.newGame({ sets: S.sets, unlock: true })
+    }
+    assert.ok(turns > 0, `${set}: бот ни разу не ходил`)
+  }
+  assert.ok(Object.keys(used).length > 5, JSON.stringify(used))
+})
+
 test('маска: набор соперника, пока не раскрыт, и его мины скрыты', () => {
   let S = P.newGame({ sets: { w: 'charge', b: 'gates' }, unlock: true })
   assert.equal(maskFor(S, 'b').sets.w, null)
@@ -147,6 +184,19 @@ test('мина соперника: ферзём пешку под возможн
   for (const level of ['normal', 'hard']) {
     const r = think({ kind: 'power', state: S, color: 'b', level, budgetMs: 200, seed: 3 })
     assert.notEqual(r.act.m, 'c6e4', level)
+  }
+})
+
+test('мина соперника может стоять на любой фигуре: ферзь не идёт брать коня под возможной миной', () => {
+  // Мина на коне d4, у белых две фигуры: взять коня ферзём (обычным ходом или после подготовки) — в среднем потерять ферзя.
+  let S = P.newGame({ sets: { w: 'charge', b: 'pause' }, unlock: true, fen: '3q3k/8/8/8/3N4/8/7K/R7 w - - 0 1' })
+  S = P.apply(S, { p: 0, k: [C.parseSq('d4'), 'a1a2'] }).S
+  const queen = S.pos.at[C.parseSq('d8')]
+  for (const level of ['normal', 'hard']) {
+    const r = think({ kind: 'power', state: S, color: 'b', level, budgetMs: 200, seed: 3 })
+    const out = P.apply(S, r.act)
+    assert.ok(out?.S, level)
+    assert.equal(out.S.pos.pc[queen].fate, null, `${level}: ${JSON.stringify(r.act)}`)
   }
 })
 

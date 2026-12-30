@@ -5,7 +5,9 @@ import { SETS } from '../core/sets.js'
 
 // Куда игрок нажимает, чтобы сделать ход: проход через ворота показываем по выходу.
 export const dest = m => m.exit ?? m.to
-const square = s => [s, s + 1, s + 8, s + 9]
+// Звезда открывается с восьмого собственного хода (в пробной партии без ожидания сразу).
+export const starOpen = (S, c) => !!S.unlock || S.led.played[c] + 1 >= P.STAR_FROM
+export const starsOf = S => ({ w: starOpen(S, 'w'), b: starOpen(S, 'b') })
 
 // Скрытая мина соперника не должна проступать в предварительном показе за одним экраном.
 // Копию запоминаем: движок держит расчёты по самой позиции.
@@ -42,9 +44,10 @@ export function moveChars(chars, m) {
   return out
 }
 const parse = str => ({ str, from: parseSq(str.slice(0, 2)), to: parseSq(str.slice(2, 4)) })
+// Ворота направленные: вход a, выход b.
 const landing = (fx, str) => {
-  const to = parseSq(str.slice(2, 4)), g = str.endsWith('@') && fx.find(f => f.kind === 'gates' && (f.a === to || f.b === to))
-  return g ? (g.a === to ? g.b : g.a) : to
+  const to = parseSq(str.slice(2, 4)), g = str.endsWith('@') && fx.find(f => f.kind === 'gates' && f.a === to)
+  return g ? g.b : to
 }
 // Соединитель слов не даёт переносить ход посередине.
 const human = str => `${str.slice(0, 2)}\u2060–\u2060${str.slice(2, 4)}${str[4] && str[4] !== '@' ? ' ' + str[4] : ''}`
@@ -60,16 +63,17 @@ function spell(S) {
 
 export class Flow {
   constructor() { this.n = null; this.clear() }
-  clear() { this.i = null; this.k = []; this.end = false; this.m = null; this.t = null; this.b = null; this.gift = false }
+  // t — фигуры, выбранные для переноса с доски B (до двух), done — выбор закончен, дальше обычный ход на A (gm).
+  clear() { this.i = null; this.k = []; this.end = false; this.m = null; this.t = []; this.done = false; this.gm = null; this.b = null; this.gift = false }
   // n — номер записи партии: черновик живёт только до следующей записи.
   bind(n) { if (this.n !== n) { this.n = n; this.clear() } }
   get active() { return this.i !== null || this.m !== null || this.gift }
-  get steps() { return this.k.length + (this.end ? 1 : 0) + (this.b ? 1 : 0) }
-  save() { return this.active ? { n: this.n, i: this.i, k: this.k, end: this.end, m: this.m, t: this.t, b: this.b, gift: this.gift } : null }
+  get steps() { return this.k.length + (this.end ? 1 : 0) + (this.b ? 1 : 0) + this.t.length + (this.done ? 1 : 0) + (this.gm ? 1 : 0) }
+  save() { return this.active ? { n: this.n, i: this.i, k: this.k, end: this.end, m: this.m, t: this.t, done: this.done, gm: this.gm, b: this.b, gift: this.gift } : null }
   load(d, S) {
     this.clear()
     if (!d || d.n !== this.n || !Array.isArray(d.k)) return
-    Object.assign(this, { i: d.i ?? null, k: d.k, end: !!d.end, m: d.m ?? null, t: d.t ?? null, b: d.b ?? null, gift: !!d.gift })
+    Object.assign(this, { i: d.i ?? null, k: d.k, end: !!d.end, m: d.m ?? null, t: Array.isArray(d.t) ? d.t : [], done: !!d.done, gm: d.gm ?? null, b: d.b ?? null, gift: !!d.gift })
     try { if (this.scene(S, P.toAct(S)).broken) this.clear() } catch { this.clear() }
   }
 
@@ -78,7 +82,9 @@ export class Flow {
   back() {
     if (this.b) this.b = null
     else if (this.end) this.end = false
-    else if (this.t) this.t = null
+    else if (this.gm) this.gm = null
+    else if (this.done) this.done = false
+    else if (this.t.length) this.t = this.t.slice(0, -1)
     else if (this.k.length) this.k = this.k.slice(0, -1)
     else this.clear()
   }
@@ -86,13 +92,13 @@ export class Flow {
   take(v, scene) {
     if (scene.to === 'act') return { [scene.field]: v }
     if (scene.to === 'k') this.k = [...this.k, v]
-    else if (scene.to === 't') this.t = scene.gifts.find(g => g.sq === v)?.id ?? null
+    else if (scene.to === 't') { const id = scene.gifts.find(g => g.sq === v)?.id; if (id !== undefined) { this.t = [...this.t, id]; if (this.t.length >= 2) this.done = true } }
     else this[scene.to] = v
     return null
   }
 
   // Действие на основной доске без ответа на второй.
-  base() { return this.m ? { m: this.m } : this.t ? { t: this.t } : { p: this.i, k: this.k } }
+  base() { return this.m ? { m: this.m } : this.gift ? { t: this.t, m: this.gm } : { p: this.i, k: this.k } }
 
   // Всё, что нужно экрану: позиции, доступные ходы и клетки, подсказка, готовое действие.
   // me — сторона, которая сейчас распоряжается черновиком, или null, если только смотрим.
@@ -143,9 +149,7 @@ export class Flow {
       if (!node.done && !(node.end && this.end)) {
         out.end = !!node.end
         if (node.sq) out.squares = node.sq
-        // Поле тяжести: выбор угла сразу показывает весь квадрат.
-        if (((S.sets[me] === 'gravity' && this.i === 2) || (S.sets[me]==='haze' && this.i===1)) && !this.k.length) out.area = square
-        else if (node.mv) out.moves = node.mv
+        if (node.mv) out.moves = node.mv
         else if (node.opt) out.options = node.opt
         return out
       }
@@ -159,14 +163,34 @@ export class Flow {
     return { ...out, on: 'B', B: moveChars(out.B, m), lastB: { from: m.from, to: dest(m) }, act: { ...act, b: this.b }, mode: 'review' }
   }
 
+  // Перенос: до двух фигур с доски B (после первой можно закончить выбор), затем обязательный обычный ход на A.
   giftScene(S, out) {
-    const list = P.giftOptions(S)
-    if (!this.t) return { ...out, on: 'B', to: 't', gifts: list, squares: list.map(x => x.sq), say: 'Выберите на доске B коня или слона для переноса' }
-    const g = list.find(x => x.id === this.t)
-    if (!g) return { ...out, broken: true }
+    const list = P.giftOptions(S), me = S.pos.turn
+    const picked = this.t.map(id => list.find(x => x.id === id))
+    if (picked.some(g => !g)) return { ...out, broken: true }
     out.A = [...out.A]
-    out.A[g.sq] = out.B[g.sq]
-    return { ...out, last: { from: g.sq, to: g.sq }, act: { t: this.t }, mode: 'review' }
+    for (const g of picked) out.A[g.sq] = out.B[g.sq]
+    out.chosen = picked.map(g => g.sq)
+    if (!this.done) {
+      // Вторая фигура годится, если перенос пары допустим.
+      const rest = list.filter(g => !this.t.includes(g.id) && P.giftPos(S, [...this.t, g.id]))
+      if (!rest.length && this.t.length) this.done = true
+      else return {
+        ...out, on: 'B', to: 't', gifts: rest, squares: rest.map(x => x.sq), end: this.t.length > 0 && !!P.giftPos(S, this.t),
+        say: this.t.length ? 'Выберите вторую фигуру на доске B или завершите выбор' : 'Выберите на доске B фигуру для переноса (можно две)'
+      }
+    }
+    const pos = P.giftPos(S, this.t)
+    if (!pos) return { ...out, broken: true }
+    out.pos = pos
+    out.A = P.chars(pos)
+    const moves = P.legal(pos, me)
+    if (!this.gm) return { ...out, to: 'gm', moves, say: 'Теперь сделайте обычный ход на доске A' }
+    const m = moves.find(x => x.str === this.gm)
+    if (!m) return { ...out, broken: true }
+    out.A = moveChars(out.A, m)
+    out.pos = { ...pos, at: moveChars(pos.at, { ...m, promo: null }) }
+    return { ...out, last: { from: m.from, to: dest(m) }, act: { t: this.t, m: this.gm }, mode: 'review' }
   }
 
   forkScene(S, my, out) {
@@ -199,8 +223,8 @@ function sideNews(S, after, act) {
   if (!S.side && !S.gift) return act.p === 2 && S.pos.turn && after.sets[S.pos.turn] === 'parallel' && !after.side ? 'Доска B сразу закрыта: на ней мат или пат' : null
   if (after.side) return null
   if (after.result && act.t === undefined) return 'Доска B закрыта: партия окончена'
-  if (S.gift) return act.t !== undefined ? 'Фигура перенесена с доски B' : P.giftOptions(S).length ? 'Доска B закрыта: перенос не выбран' : 'Доска B закрыта: переносить было некого'
-  if (after.gift) return P.giftOptions(after).length ? 'Доска B доиграна: можно перенести фигуру' : 'Доска B доиграна: переносить некого'
+  if (S.gift) return act.t !== undefined ? ([].concat(act.t).length > 1 ? 'Две фигуры перенесены с доски B' : 'Фигура перенесена с доски B') : P.giftOptions(S).length ? 'Доска B закрыта: перенос не выбран' : 'Доска B закрыта: переносить было некого'
+  if (after.gift) return P.giftOptions(after).length ? 'Доска B доиграна: можно перенести фигуры' : 'Доска B доиграна: переносить некого'
   return S.side.left === 1 && checkedAfter(S.side.pos, act.b, S.side.by) ? 'Доска B закрыта: король на B под шахом, переноса нет' : 'Доска B закрыта: ходов на ней больше нет'
 }
 // Важные события одной записи: [{ c, text }], c — кого касается строка.
@@ -209,7 +233,8 @@ export function eventsOf(S, after, rec) {
   const out = (rec.events ?? []).filter(t => !skip.includes(t)).map(text => ({ c: rec.c, text }))
   const side = sideNews(S, after, rec.act)
   if (side) out.push({ c: (S.side ?? S.gift)?.by ?? rec.c, text: side })
-  for (const c of ['w', 'b']) if (after.led.open[c] && !S.led.open[c]) out.push({ c, text: 'Звезда открыта' })
+  // Звезда открылась: следующий собственный ход стороны — восьмой.
+  for (const c of ['w', 'b']) if (starOpen(after, c) && !starOpen(S, c)) out.push({ c, text: 'Звезда открыта' })
   return out
 }
 // События последней очереди каждой стороны, свежие сверху. get(ply) → события записи.
@@ -227,21 +252,10 @@ export function recentEvents(moves, ply, get) {
 }
 
 // ---------- эффекты ----------
-const SPECIAL = {
-  armor:'Ладья дополнительно ходит как конь', beast:'Пешка ходит как король', mimic:'Заимствованный ход',
-  border:'Нельзя пересекать центр', order:'Ограничение клеток', straight:'Без диагоналей', vertical:'Без горизонтали',
-  silence:'Нельзя брать', warning:'Взятие обездвижит атакующего', pursuit:'Защита от преследования',
-  insurance:'Застраховано', claim:'Страховка доступна', reverse:'Взятие назад', glide:'Шаг вбок',
-  shelter:'Укрытие', web:'Ловушка', spore:'Спора', quarantine:'Вход закрыт', wall:'Огненная стена',
-  cloud:'Заражение', fire:'Огонь'
-}
-const EFFECT = {
-  mine: 'мина', forecast: 'прогноз', freeze: 'пропуск хода', weight: 'груз', anchor: 'якорь', field: 'поле тяжести', gates: 'ворота', double: 'двойник'
-}
-const RULE = {
-  mine: 'взорвётся при взятии', forecast: 'если сходит, пропустит ход', freeze: 'не ходит', weight: 'не дальше двух клеток', anchor: 'не ходит',
-  field: 'отсюда нельзя брать', gates: 'проход между клетками', double: 'ходит иначе'
-}
+// Подписи берём из движка (P.LABELS), для встроенных меток добавляем правило.
+const RULE = { mine: 'взорвётся при взятии', freeze: 'не ходит', wall: 'закрывает проход и линии', gates: 'проход от входа к выходу' }
+const labelOf = kind => P.LABELS[kind] ?? (SETS[String(kind).split('.')[0]] ? `Метка «${SETS[String(kind).split('.')[0]].name}»` : 'Эффект')
+const SIDE = { w: 'Белые', b: 'Чёрные' }
 const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? few : many)
 export const turns = n => `${n} ${plural(n, 'ход', 'хода', 'ходов')}`
 
@@ -250,46 +264,44 @@ export function effectsFor(S, me) {
   if (!S.pos) return { badges: [], zones: [], list: [] }
   const where = new Map(S.pos.at.flatMap((id, s) => (id ? [[id, s]] : [])))
   const badges = [], zones = [], list = []
-  for (const c of ['w','b']) if (S.sets?.[c]==='spin' && (c===me || S.shown?.[c]))
-    list.push({kind:'forecast',text:(c==='w'?'Белые':'Чёрные')+' · Tusk ACT '+P.spinAct(S.pos,c)})
-  if (S.pos.ban) list.push({kind:'forecast',text:'Вето · повторите ход иначе, запрещено '+S.pos.ban})
-  for (const c of ['w','b']) if (S.pos.tempo?.[c]) list.push({kind:'forecast',text:(c==='w'?'Белые':'Чёрные')+' · темп '+S.pos.tempo[c]+'/3'})
+  if (S.pos.ban) list.push({ kind: 'forecast', text: 'Вето · повторите ход иначе, запрещено ' + S.pos.ban })
   for (const f of S.pos.fx) {
-    const count = Math.max(0, f.until - S.led.played[f.of])
+    // Бессрочные метки идут без счётчика.
+    const left = Math.max(0, f.until - S.led.played[f.of]), count = left > 999 ? null : left
+    const time = count === null ? '' : `, ещё ${turns(count)}`
     if (f.kind === 'mine' && (f.owner !== me || !f.pid)) {
       if (me && f.owner !== me) list.push({ kind: 'mine', title: 'Мина соперника', at: null, count })
       continue
     }
     const tone = f.owner === me ? 'mine' : 'foe'
-    if (f.concealed && f.owner!==me) {
-      list.push({kind:'forecast',text:'Скрытая сеть · '+turns(count)})
+    if (f.concealed && f.owner !== me) {
+      list.push({ kind: f.kind, text: 'Скрытая метка' + (count === null ? '' : ' · ' + turns(count)) })
       continue
     }
-    if (SPECIAL[f.kind]) {
-      const cells=f.cells??[where.get(f.pid)].filter(Number.isInteger)
-      if (!cells.length) continue
-      const extra=f.points?' ('+f.points.map(name).join(', ')+')':f.donor?' · пешка '+(where.has(f.donor)?name(where.get(f.donor)):'потеряна'):
-        f.exposed?' · под угрозой: '+Object.values(f.exposed).flat().filter(id=>where.has(id)).map(id=>name(where.get(id))).join(', '):''
-      const label=SPECIAL[f.kind]+extra+' · '+turns(count)
-      if (f.cells) zones.push({squares:cells,label,tone})
-      const kind=f.kind
-      cells.forEach(sq=>badges.push({sq,kind,label,count,tone}))
-      list.push({kind,text:cells.map(name).join(', ')+' · '+label})
+    // Жетоны темпа «Запаса»: счётчик стороны, а не клетка.
+    if (f.kind === 'speed.tokens') {
+      if (f.owner === me || S.shown?.[f.owner]) list.push({ kind: f.kind, text: `${SIDE[f.owner]} · жетоны темпа: ${f.n ?? 0}/3` })
       continue
     }
-    const label = `${EFFECT[f.kind]}: ${f.kind === 'double' ? 'ходит как ' + (f.as === 'n' ? 'конь' : 'слон') : RULE[f.kind]}, ещё ${turns(count)}`
+    const label = labelOf(f.kind) + (RULE[f.kind] ? ': ' + RULE[f.kind] : '') + time
     let place
     if (f.kind === 'gates') {
       for (const s of [f.a, f.b]) badges.push({ sq: s, kind: f.kind, label, count, tone })
-      place = `${name(f.a)} и ${name(f.b)}`
-    } else if (f.kind === 'field') {
-      zones.push({ squares: [...square(f.sq)], label, tone })
-      place = `${name(f.sq)}–${name(f.sq + 9)}`
-    } else {
+      place = `${name(f.a)} → ${name(f.b)}`
+    } else if (f.cells) {
+      if (!f.cells.length) continue
+      zones.push({ squares: f.cells, label, tone })
+      for (const s of f.cells) badges.push({ sq: s, kind: f.kind, label, count, tone })
+      place = f.cells.map(name).join(', ')
+    } else if (f.pid) {
       const s = where.get(f.pid)
       if (s === undefined) continue
       badges.push({ sq: s, kind: f.kind, label, count, tone })
       place = name(s)
+    } else {
+      // Метка без клетки и фигуры: правило на всю сторону.
+      list.push({ kind: f.kind, text: `${SIDE[f.owner] ?? ''} · ${label}` })
+      continue
     }
     list.push({ kind: f.kind, text: `${place} · ${label}` })
   }

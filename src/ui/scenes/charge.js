@@ -1,15 +1,15 @@
-// Сцены: набор «Заряд» и его следствия: взрыв мины и тихое погасание.
+// Сцены: «Откат» набора «Заряд» и следствия мины: взрыв и тихое погасание. Мина и «Подрыв» идут общей сценой (extra.js).
 // Каждая сцена: (S — сцена доски A, p — пункт плана, t — начало в мс, B — вторая доска или null, card — карточка соперника) → конец.
 // Время — в мс сцены: каркас растягивает его в k раз и вставляет град ударов (S.smash), см. «API для авторов сцен» в docs/vfx-contract.md.
 // Язык набора: кнопка-детонатор, запальный шнур с искрой, тиканье, накал фигуры, огненный шар, дым и выжженная клетка.
-import { BODY, COAL, HIT, NS, OUT, ROSE, SOFT, TAU, angle, art, circle, clamp, crack, deg, dice, mid, n1, path, polar, poly, px, rays, seams, shape, star, tail, ticks, tone } from '../vfx-scenes.js'
+import { COAL, HIT, NS, OUT, ROSE, SOFT, TAU, angle, art, circle, clamp, crack, deg, dice, mid, n1, path, polar, poly, px, rays, seams, shape, star, ticks, tone } from '../vfx-scenes.js'
 
 // Длительности, мс: полная длина сцены с хвостом, без замаха и града. loud — по нему считается sceneTime,
 // режим «пауза» останавливает часы у обеих программ. После выпуска изменение требует поднять PROTOCOL.
 // Постановка в мс сцены: мина ~760 (+ход), подрыв ~1000, откат ~1420, взрыв ~1360 с ходом, погасание ~1050.
 export const dur = {
-  loud: { charge0: 2300, charge1: 2300, charge2: 3400, boom: 2300, boomQuiet: 1800 },
-  full: { charge0: 1500, charge1: 1500, charge2: 2200, boom: 1700, boomQuiet: 1300 }
+  loud: { charge2: 3400, boom: 2300, boomQuiet: 1800 },
+  full: { charge2: 2200, boom: 1700, boomQuiet: 1300 }
 }
 
 const INK = '#17111f', SMOKE = '#5a5062', ASH = '#8d8494'
@@ -92,19 +92,6 @@ function glow(S, man, beats, t1) {
   })
   T.at(g, 'opacity', t1, 0)
 }
-// Огоньки обратного отсчёта: n ромбов горят и гаснут по одному. Возвращает моменты тиков.
-function countdown(S, x, y, t0, step, n = 3) {
-  const { T } = S, beats = []
-  for (let i = 0; i < n; i++) {
-    const el = S.put(S.air, x + (i - (n - 1) / 2) * 22, y, `<rect x="-7" y="-7" width="14" height="14" transform="rotate(45)" fill="${ROSE}" stroke="${COAL}" stroke-width="3.500"/><circle r="2.500" fill="#fff"/>`)
-    const off = t0 + step * (n - i)
-    T.show(el, t0, off + 40, 0, 40)
-    T.at(el, 'scale', 0, '.2 .2').to(el, 'scale', t0, t0 + 60, '1 1', OUT).to(el, 'scale', off, off + 40, '1.6 .2', HIT)
-    beats.push(off)
-    T.event(off, 'sound', { kind: 'chargeTick', i })
-  }
-  return beats.sort((a, b) => a - b)
-}
 // Огненный шар: тёмная рваная звезда, розовая, белое ядро и полутон; растёт из точки и гаснет медленно.
 function blast(S, [x, y], t, { r = 90, seed = 1, life = 560 } = {}) {
   const { T } = S, el = S.put(S.trail, x, y, shape(star(r, 15, seed, .62), `fill="${COAL}"`) + shape(star(r * .82, 15, seed + 1, .6), `fill="${ROSE}"`) + shape(tone(r * .8, 12, r * .34), `fill="${COAL}" opacity=".45"`) + shape(star(r * .48, 11, seed + 2, .55), 'fill="#fff"'))
@@ -161,121 +148,6 @@ function detonator(S, x, y, k, t0, press, t1) {
 }
 
 export const scenes = {
-  // ---------- мина ----------
-  // Владелец: 0–110 кнопка падает над пешкой; 150 щелчок; 180–420 шнур с искрой к пешке; 420 накал и кольца;
-  // 490–590 три огонька — три хода соперника; 650 огоньки слетаются в пломбу; 690 пломба впечатывается.
-  // Соперник: на доске ничего; на карточке щелчок, искра обегает рамку, три огонька. Одинаково для любой клетки.
-  charge0(S, p, t, B, card) {
-    const { T } = S, end = t + 760
-    if (!p.own) {
-      if (card) {
-        card.click(t, t + 300)
-        const { w, h } = card, r = h / 2, run = w - h, per = 2 * run + TAU * r
-        // Точка на рамке карточки: прямые края и полукруги по длине обхода.
-        const rim = k => {
-          let s = k * per
-          if (s < run) return [-run / 2 + s, -r - 3]
-          s -= run
-          if (s < Math.PI * r) { const a = -Math.PI / 2 + s / r; return [run / 2 + (r + 3) * Math.cos(a), (r + 3) * Math.sin(a)] }
-          s -= Math.PI * r
-          if (s < run) return [run / 2 - s, r + 3]
-          s -= run
-          const a = Math.PI / 2 + s / r
-          return [-run / 2 + (r + 3) * Math.cos(a), (r + 3) * Math.sin(a)]
-        }
-        const spark = card.put(shape(star(9, 8, 5, .38), `fill="#fff" stroke="${COAL}" stroke-width="2"`) + circle(3, `fill="${ROSE}"`))
-        T.show(spark, t + 200, t + 520, 0, 40)
-        T.run(spark, t + 200, t + 520, k => ({ translate: px(...rim(k)), rotate: `${Math.round(k * 720)}deg` }), 16)
-        T.event(t + 200, 'sound', { kind: 'chargeFuse', dur: 320 })
-        for (let i = 0; i < 3; i++) {
-          const el = card.put(`<rect x="-4.500" y="-4.500" width="9" height="9" transform="rotate(45)" fill="${ROSE}" stroke="${COAL}" stroke-width="2"/>`), on = t + 520 + i * 60
-          T.show(el, on, end, 0, 90)
-          T.at(el, 'translate', 0, px(w / 2 + 14 + i * 15, 0)).at(el, 'scale', 0, '.2 .2').to(el, 'scale', on, on + 60, '1 1', OUT)
-          T.event(on, 'sound', { kind: 'chargeTick', i })
-        }
-        const halo = card.put(card.ring(4, ROSE))
-        T.show(halo, t + 680, end, 0, 60)
-        T.at(halo, 'scale', 0, '1 1').to(halo, 'scale', t + 680, end, `${n1((1 + 24 / w) * 100) / 100} ${n1((1 + 24 / h) * 100) / 100}`, OUT)
-      }
-      return tail(S, p, end)
-    }
-    const [x, y] = S.c(p.sq), man = manAt(S, p.sq), by = Math.max(66, y - 96)
-    detonator(S, x, by, 1.25, t, t + 150, t + 520)
-    fuse(S, [x + 14, by + 16], [x + 16, y + 26], t + 160, t + 220, t + 420, { bend: .5, seed: 9 })
-    // Искра дошла: пешка вздрагивает и наливается цветом, кольца стягиваются к основанию.
-    glow(S, man, [t + 420, t + 490, t + 540, t + 590], t + 700)
-    T.event(t + 420, 'sound', { kind: 'chargeArm' })
-    const dots = S.put(S.trail, x, y, `<g style="clip-path:${CELL}">${shape(tone(72, 12, 14), `fill="${ROSE}" opacity=".7"`)}</g>`)
-    T.show(dots, t + 420, t + 640, 0, 140)
-    T.at(dots.firstChild, 'scale', 0, '.4 .4').to(dots.firstChild, 'scale', t + 420, t + 640, '1.3 1.3', OUT)
-    for (const q of [0, 1, 2]) {
-      const r = S.put(S.air, x, y + 26, `<ellipse rx="26" ry="8" fill="none" stroke="${COAL}" stroke-width="7"/><ellipse rx="26" ry="8" fill="none" stroke="${ROSE}" stroke-width="3.500"/>`), s0 = t + 420 + q * 40
-      T.show(r, s0, t + 700, 0, 60)
-      T.at(r, 'scale', 0, '2 2').to(r, 'scale', s0, s0 + 140, '1 1', OUT).to(r, 'translate', s0 + 140, t + 690, px(0, -12), 'ease-in').to(r, 'scale', t + 640, t + 700, '.2 .2', 'ease-in')
-    }
-    // Три огонька — три хода соперника — слетаются в пломбу.
-    for (let i = 0; i < 3; i++) {
-      const on = t + 490 + i * 50, el = S.put(S.air, x + (i - 1) * 22, Math.max(18, y - 46), `<rect x="-7" y="-7" width="14" height="14" transform="rotate(45)" fill="${ROSE}" stroke="${COAL}" stroke-width="3.500"/><circle r="2.500" fill="#fff"/>`)
-      const [dx, dy] = [-(i - 1) * 22, y + 14 - Math.max(18, y - 46)]
-      T.show(el, on, t + 700, 0, 30)
-      T.at(el, 'scale', 0, '.2 .2').to(el, 'scale', on, on + 60, '1.2 1.2', OUT).to(el, 'translate', t + 640, t + 700, px(dx, dy), 'ease-in').to(el, 'scale', t + 640, t + 700, '.3 .3', 'ease-in')
-      T.event(on, 'sound', { kind: 'chargeTick', i })
-    }
-    const seal = S.put(S.air, x, y + 14, SEAL)
-    T.show(seal, t + 690, end + (p.move ? 200 : 0), 0, 60)
-    T.at(seal, 'scale', 0, '2.4 2.4').to(seal, 'scale', t + 690, t + 730, '1 1', HIT)
-    T.event(t + 730, 'sound', { kind: 'stamp' })
-    return tail(S, p, end)
-  },
-
-  // ---------- подрыв ----------
-  // 0–170 кнопка между пешками; 150–400 два шнура с искрами; 170–470 отсчёт «три — два — один» и накал;
-  // 400–520 половины кольца смыкаются; 520 град волн; затем огненный шар, кольца, осколки, дым и выжженные клетки.
-  charge1(S, p, t) {
-    const { T } = S, [a, b] = p.pair, A = S.c(a.sq), B = S.c(b.sq), M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], an = deg(angle(A, B)), hit = t + 520, end = t + 1000
-    const up = M[1] > 200, bx = clamp(M[0], 60, 740), by = up ? M[1] - 86 : M[1] + 96
-    detonator(S, bx, by, 1.3, t, t + 140, t + 560)
-    for (const [q, i] of [[A, 0], [B, 1]]) fuse(S, [bx + (i ? 16 : -16), by + 14], [q[0], q[1] + (up ? -30 : 30)], t + 150, t + 220, t + 400, { bend: .25, seed: 30 + i })
-    const beats = countdown(S, bx, up ? Math.max(16, by - 50) : Math.min(784, by + 40), t + 170, 90)
-    for (const m of [a, b]) glow(S, S.men.get(m.id), beats, hit)
-    // Две половины одного кольца поворачиваются и смыкаются между пешками.
-    for (const [q, k] of [[A, 0], [B, 180]]) {
-      const el = S.put(S.trail, ...q, `<path d="M0 -44A44 44 0 0 0 0 44" fill="none" stroke="${COAL}" stroke-width="17"/><path d="M0 -44A44 44 0 0 0 0 44" fill="none" stroke="${ROSE}" stroke-width="9"/><path d="M0 -44A44 44 0 0 0 0 44" fill="none" stroke="#fff" stroke-width="2.500"/>`, an + k)
-      T.show(el, t + 400, hit + 5)
-      T.at(el, 'rotate', 0, '-120deg').to(el, 'rotate', t + 400, t + 470, '0deg', OUT).to(el, 'translate', t + 470, hit, px(Math.hypot(M[0] - A[0], M[1] - A[1]) * .55, 0), HIT)
-    }
-    S.smash([a.id, b.id], hit, null, true)
-    // Взрыв: шар между пешками, кольца и лучи; каждая пешка горит в своей клетке и разлетается.
-    // Всё после града — не раньше hit + 5: момент hit на шкале приходится на начало града.
-    T.event(hit + 5, 'sound', { kind: 'chargeBoom', power: .85 })
-    blast(S, M, hit + 5, { r: 92, seed: 41 })
-    burst(S, M, hit + 5, hit + 300, 43, 280)
-    shock(S, M, hit + 5, hit + 420, 240)
-    shock(S, M, hit + 70, hit + 520, 170, 8, ROSE)
-    S.ink(...M, hit + 10, { r: 62, color: ROSE, lines: 24, dur: 90, core: false })
-    T.event(hit + 140, 'quake', { stage: S, on: 'deco', amp: .04, dur: 260 })
-    for (const [m, i] of [[a, 1], [b, 2]]) {
-      S.off(m.id, hit + 5)
-      // Вспышка занимает ровно клетку пешки и соседей не задевает.
-      const back = S.put(S.trail, ...S.c(m.sq), `<g style="clip-path:${CELL}"><rect x="-50" y="-50" width="100" height="100" fill="${ROSE}"/>${shape(tone(76, 13, 40), `fill="${COAL}"`)}${shape(star(56, 11, 33 + i, .78), `fill="#fff" stroke="${COAL}" stroke-width="5"`)}</g>`)
-      T.show(back, hit + 5, hit + 90)
-      const sil = S.ghost(m.ch, m.sq, 'vs-hollow', S.air), hatch = S.put(S.air, ...S.c(m.sq), mid(`<g transform="translate(2.4 2.4) scale(.952)" style="clip-path:path('${BODY[m.ch.toLowerCase()]}') view-box"><g transform="translate(50 58)">${shape(rays(5, 62, 16, 40 + i, 7), `fill="${COAL}"`)}</g></g>`))
-      T.show(sil, hit + 5, hit + 90)
-      T.show(hatch, hit + 5, hit + 90)
-      const bits = S.shards(m.ch, m.sq, 'vs-ink')
-      for (const { el } of bits) S.trail.append(el.parentNode) // пыль ложится под соседние фигуры
-      S.scatter(bits, hit + 90, hit + 420, 70, 50 + i)
-      S.dust(...S.c(m.sq), 18, hit + 90, hit + 440, { color: COAL, r: 60, size: 6, fall: 10, seed: 60 + i, layer: S.trail })
-      S.dust(...S.c(m.sq), 10, hit + 90, hit + 480, { color: ROSE, r: 90, size: 5, fall: -70, seed: 70 + i, gems: true })
-      scorch(S, S.c(m.sq), hit + 120, end, 80 + i)
-      corners(S, S.c(m.sq), hit + 520, end)
-    }
-    smoke(S, ...M, hit + 180, end, 7, 90, 50)
-    const len = Math.hypot(B[0] - A[0], B[1] - A[1]), arc = S.put(S.trail, ...A, shape(`M0 20Q${n1(len / 2)} -58 ${n1(len)} 20`, `fill="none" stroke="${SMOKE}" stroke-width="9" stroke-linecap="round" opacity=".75"`), an)
-    T.show(arc, hit + 200, end, 90, 160)
-    T.to(arc, 'translate', hit + 200, end, px(0, -18))
-    return end
-  },
 
   // ---------- откат ----------
   // 0–200 большая кнопка; 100–440 циферблат вырастает из последнего действия и встаёт в середину; 220–1000 стрелки
@@ -467,7 +339,6 @@ export const scenes = {
 }
 
 export const words = {
-  charge1: () => ['Подрыв: обе пешки', 'сняты с доски'],
   charge2: () => ['Откат: прошлый ход отменён,', 'сыгран другой'],
   boom: () => 'Мина взорвалась: сняты обе фигуры',
   boomQuiet: () => 'Мина погасла без взрыва'

@@ -1,21 +1,22 @@
-import { EXTRA } from '../core/extra.js'
 // Что показать после записи хода: чистое сравнение двух состояний движка, без DOM и без расчёта правил.
 // Клетки 0..63, фигуры { id, ch, sq }. Клетка мины попадает в план только её владельцу.
 import { giftOptions, inCheck } from '../core/powers.js'
 import { fileOf, rankOf, sq, parseSq, other } from '../core/chess.js'
+import { SETS } from '../core/sets.js'
 import { DURS } from './scenes/index.js'
 
 const make = (c, t) => (c === 'w' ? t.toUpperCase() : t)
+// Строка обычного хода среди выборов умения: 'e2e4', 'e7e8q', 'c3e5@'.
+const MOVE = /^[a-h][1-8][a-h][1-8]/
 
 // Копия расстановки, по которой ходы проигрываются шаг за шагом.
 class Sim {
-  constructor(pos) {
+  constructor(pos, gates = pos.fx.filter(f => f.kind === 'gates')) {
     this.at = [...pos.at]
     this.pc = pos.pc
     this.ep = pos.ep
     this.ch = {}
-    this.as = new Map(pos.fx.filter(f => f.kind === 'double').map(f => [f.pid, f.as]))
-    this.gates = pos.fx.filter(f => f.kind === 'gates')
+    this.gates = gates
   }
   char(id) { return this.ch[id] ?? make(this.pc[id].c, this.pc[id].t) }
   man(id, s = this.at.indexOf(id)) { return { id, ch: this.char(id), sq: s } }
@@ -25,25 +26,24 @@ class Sim {
     if (from >= 0) this.at[from] = 0
     this.at[to] = id
   }
-  // Ход строкой. Проход ворот даёт вход в to и выход в exit.
+  // Ход строкой. Проход ворот даёт вход в to и выход в exit; взятие при проходе — на выходе.
   move(str) {
     const from = parseSq(str.slice(0, 2)), to = parseSq(str.slice(2, 4)), id = this.at[from]
     if (!id) return null
     const { c } = this.pc[id], man = this.man(id, from), t = man.ch.toLowerCase(), df = fileOf(to) - fileOf(from)
-    const out = { id, ch: man.ch, from, to, cap: this.on(to), castle: null, promo: null }
-    if (t === 'p' && !this.as.has(id) && df && !out.cap && this.ep?.sq === to) out.cap = this.on(sq(fileOf(to), rankOf(from)))
+    const gate = str.endsWith('@') ? this.gates.find(g => (g.owner ?? c) === c && g.a === to) : null
+    const land = gate ? gate.b : to
+    const out = { id, ch: man.ch, from, to, cap: this.on(land), castle: null, promo: null }
+    if (gate) out.exit = land
+    if (t === 'p' && !gate && df && !out.cap && this.ep?.sq === to) out.cap = this.on(sq(fileOf(to), rankOf(from)))
     if (t === 'k' && Math.abs(df) === 2) {
       const row = rankOf(from), rook = this.on(sq(df > 0 ? 7 : 0, row))
-      out.castle = { id: rook.id, ch: rook.ch, from: rook.sq, to: sq(df > 0 ? 5 : 3, row) }
+      if (rook) out.castle = { id: rook.id, ch: rook.ch, from: rook.sq, to: sq(df > 0 ? 5 : 3, row) }
     }
     if (out.cap) this.at[out.cap.sq] = 0
-    this.put(id, to)
+    this.put(id, land)
     if (out.castle) this.put(out.castle.id, out.castle.to)
     if (/[qrbn]/.test(str[4] ?? '')) this.ch[id] = out.promo = make(c, str[4])
-    if (str.endsWith('@')) {
-      const g = this.gates.find(g => (g.owner ?? c) === c && (g.a === to || g.b === to))
-      if (g) { out.exit = g.a === to ? g.b : g.a; this.put(id, out.exit) }
-    }
     return out
   }
 }
@@ -73,69 +73,68 @@ export function menOf(S, board = 'A') {
   return sim.at.flatMap((id, s) => (id ? [sim.man(id, s)] : []))
 }
 
-const FIELD = [0, 1, 8, 9]
 // Набор стороны c ещё закрыт для соперника: неизвестен программе или известен, но не раскрыт.
 const hidden = (S, c) => !S.sets[c] || (!!S.hash?.[c] && !S.shown?.[c])
+const CENTER = [27, 28, 35, 36]
+// Погибла в эту очередь: в начале очереди была жива.
+const freshly = (B, A, id) => !!A.pc[id]?.fate && !B.pc[id]?.fate && A.pc[id].lost?.ply === B.ply
 
-// Сцена самого умения. rest — обычный ход, который ещё предстоит показать.
-function power(S, after, act, c, viewer, sim) {
-  const key = after.sets[c] ?? S.sets[c], k = act.k, id = key + act.p, own = viewer === c, head = { id, c }
-  const last = typeof k.at(-1) === 'string' && k.at(-1).length >= 4 ? k.at(-1) : null
-  const shift = to => { const man = sim.on(k[0]); sim.put(man.id, to); return { man: man.id, ch: man.ch, from: k[0], to } }
-  const between = (a, b) => {
-    const df = Math.sign(fileOf(b) - fileOf(a)), dr = Math.sign(rankOf(b) - rankOf(a))
-    return sim.on(sq(fileOf(b) - df, rankOf(b) - dr))
+// Позиция перед последним обычным ходом очереди, восстановленная по итогу: кто ушёл с from и кого взял этим ходом.
+// Только по открытым данным (prev, lost), поэтому у обеих программ она одна и та же. null — восстановить не вышло.
+function unplay(B, A, str, c) {
+  const from = parseSq(str.slice(0, 2)), to = parseSq(str.slice(2, 4)), ids = Object.keys(A.pc).map(Number)
+  const went = id => !!A.pc[id] && A.pc[id].c === c && A.pc[id].prev === from &&
+    (A.at.includes(id) ? A.at.indexOf(id) !== B.at.indexOf(id) : freshly(B, A, id))
+  const id = went(A.at[to]) ? A.at[to] : ids.find(went)
+  if (!id) return null
+  const at = [...A.at], pc = { ...A.pc }, s = at.indexOf(id), land = s >= 0 ? s : A.pc[id].lost.sq
+  if (s >= 0) at[s] = 0
+  if (at[from]) return null
+  at[from] = id
+  pc[id] = { ...pc[id], fate: null, ...(/[qrbn]/.test(str[4] ?? '') && { t: 'p' }) }
+  const df = fileOf(to) - fileOf(from), row = rankOf(from)
+  if (pc[id].t === 'k' && Math.abs(df) === 2) {
+    const r = sq(df > 0 ? 5 : 3, row), corner = sq(df > 0 ? 7 : 0, row)
+    if (at[r] && !at[corner]) { at[corner] = at[r]; at[r] = 0 }
   }
-  if (Object.hasOwn(EXTRA,key)) {
-    const delta=diff(S.pos,after.pos)
-    const squares=[...new Set([
-      ...k.filter(Number.isInteger),
-      ...after.pos.fx.filter(f=>f.cells && !S.pos.fx.some(old=>old.eid===f.eid)).flatMap(f=>f.cells),
-      ...delta.moved.map(m=>m.to), ...delta.back.map(m=>m.sq)
-    ])]
-    const secret=key==='web' && act.p>0 && !own
-    return {scene:{...head,delta,squares:secret?[27,28,35,36]:squares}}
+  // Взятая этим ходом фигура: на поле прихода или, при взятии на проходе, рядом с ним.
+  for (const v of ids) {
+    const l = A.pc[v].lost
+    if (A.pc[v].c !== c && freshly(B, A, v) && l.cause === 'capture' && l.by === id && !at[l.sq] && (l.sq === land || l.sq === sq(fileOf(to), row))) {
+      at[l.sq] = v
+      pc[v] = { ...pc[v], fate: null }
+    }
   }
-  switch (id) {
-    case 'pause0': return { scene: { ...head, ...shift(k[1]) }, last }
-    case 'pause1': return { scene: { ...head, steps: [sim.move(k[0])] }, last }
-    case 'pause2': {
-      const steps = k.slice(1).map((to, i) => { const man = sim.on(k[i]), cap = sim.on(to); if (cap) sim.at[to] = 0; sim.put(man.id, to); return { id: man.id, ch: man.ch, from: k[i], to, cap, castle: null, promo: null } })
-      return { scene: { ...head, steps }, hit: steps.at(-1) }
-    }
-    case 'repair0': return { scene: { ...head, ...shift(S.pos.pc[S.pos.at[k[0]]].last) }, last }
-    case 'repair1': return { scene: { ...head, sq: k[0], man: after.pos.at[k[0]], ch: make(c, 'p') } }
-    case 'repair2': { const man = after.pos.at[k[1]]; return { scene: { ...head, donor: sim.on(k[0]), sq: k[1], man, ch: make(c, S.pos.pc[man].t) } } }
-    case 'charge0': return { scene: own && k[0] !== null ? { ...head, own, sq: k[0] } : { ...head, own: false }, last }
-    case 'charge1': return { scene: { ...head, pair: [sim.on(k[0]), sim.on(k[1])] } }
-    case 'shift0': case 'shift2': {
-      const over = between(k[0], k[1]), cap = sim.on(k[1])
-      if (cap) sim.at[k[1]] = 0
-      const move = shift(k[1])
-      return { scene: { ...head, ...move, over, cap }, hit: cap && { id: move.man, ch: move.ch, from: k[0], to: k[1], cap } }
-    }
-    case 'shift1': {
-      const mate = 2 * k[1] - k[0]
-      return { scene: { ...head, ...shift(k[1]), mate }, last }
-    }
-    case 'foresight0': case 'gravity0': case 'gravity1': return { scene: { ...head, sq: k[0], ch: sim.on(k[0]).ch }, last }
-    case 'foresight1': {
-      const { cap } = S.pos, from = S.line.at(-1)?.pos.at.indexOf(cap.by) ?? -1, by = sim.man(cap.by)
-      sim.put(cap.id, k[0])
-      return { scene: { ...head, man: cap.id, ch: sim.char(cap.id), at: cap.sq, to: k[0], by: { ...by, from: from < 0 ? by.sq : from } }, last }
-    }
-    case 'gates0': return { scene: { ...head, ...shift(k[1]) } }
-    case 'gates1': { sim.gates = [{ a: k[0], b: k[1] }]; return { scene: { ...head, pair: [k[0], k[1]] }, last } }
-    case 'gates2': return { scene: { ...head, pair: [sim.on(k[0]), sim.on(k[1])] } }
-    case 'gravity2': return { scene: { ...head, squares: FIELD.map(d => k[0] + d) }, last }
-    case 'parallel0': {
-      const man = S.pos.at[k[0]], past = S.line.filter(x => x.c === c).slice(-2)
-      const back = past.length - past.findLastIndex(x => x.pos.at.indexOf(man) === k[1])
-      return { scene: { ...head, ...shift(k[1]), back } }
-    }
-    case 'parallel1': return { scene: { ...head, sq: k[0], ch: sim.on(k[0]).ch, as: make(c, k[1]) } }
-  }
-  return { scene: head, last }
+  return { pos: { ...A, at, pc, ep: B.ep }, land }
+}
+
+// Сцена самого умения — общая для всех наборов: кто сдвинулся, вернулся, исчез, какие клетки затронуты.
+// Обычный ход после умения (последний выбор — строка хода) возвращается отдельно: его покажет та же сцена.
+function power(S, after, act, c, viewer) {
+  const key = after.sets[c] ?? S.sets[c], k = act.k, id = key + act.p, own = viewer === c
+  // Серии ходов (несколько строк-ходов в выборах) показываем целиком по разнице: обычный ход отделяем,
+  // только когда строка хода в выборах одна и стоит последней.
+  const moves = k.filter(x => typeof x === 'string' && MOVE.test(x))
+  const last = moves.length === 1 && k.at(-1) === moves[0] ? moves[0] : null
+  const mid = last ? unplay(S.pos, after.pos, last, c) : null, pos = mid?.pos ?? after.pos
+  const delta = diff(S.pos, pos)
+  const move = mid ? new Sim(pos, last.endsWith('@') ? [{ a: parseSq(last.slice(2, 4)), b: mid.land, owner: c }] : []).move(last) : null
+  // Взятие умением, по которому могла сработать мина соперника.
+  const taken = delta.gone.find(m => { const l = after.pos.pc[m.id].lost; return after.pos.pc[m.id].c !== c && l?.cause === 'capture' && after.pos.pc[l.by]?.c === c })
+  const by = taken && after.pos.pc[taken.id].lost.by
+  const hit = taken ? { id: by, ch: make(c, (S.pos.pc[by] ?? after.pos.pc[by]).t), from: S.pos.at.indexOf(by), to: taken.sq, cap: taken } : null
+  const head = { id, c, own, delta }
+  // Чужая мина: ни клетки, ни метки — только сам ход.
+  if (id === 'charge0' && !own) return { scene: head, move, hit }
+  const fresh = after.pos.fx.filter(f => f.kind !== 'mine' && !S.pos.fx.some(o => o.eid === f.eid))
+  const squares = !own && fresh.some(f => f.concealed) ? CENTER : [...new Set([
+    ...k.filter(Number.isInteger),
+    ...fresh.flatMap(f => f.cells ?? (f.pid ? [pos.at.indexOf(f.pid)] : [])),
+    ...delta.moved.map(m => m.to), ...delta.back.map(m => m.sq), ...delta.gone.map(m => m.sq)
+  ])].filter(s => s >= 0 && s < 64)
+  // Снятые умением с доски (укрытые не в счёт): по ним идёт град ударов.
+  const kill = delta.gone.filter(m => ['captured', 'erased'].includes(after.pos.pc[m.id].fate)).map(m => m.id)
+  return { scene: { ...head, squares, ...(kill.length && { kill }) }, move, hit }
 }
 
 export function plan({ before: S, after, rec, viewer }) {
@@ -155,45 +154,47 @@ function story({ S, after, viewer, act, c, list, set }) {
   if (act.p === 2 && set === 'foresight') return [{ id: 'foresight2', c, moves: act.k.map(m => new Sim(S.pos).move(m)) }]
   if (act.r !== undefined) return [{ id: 'forkAnswer', c, moves: S.fork.moves.map(m => { const sim = new Sim(S.pos); sim.move(m); return sim.move(act.r) }) }]
 
-  let sim = new Sim(S.pos), move = null, hit = null
+  let move = null, hit = null
   if (act.c !== undefined) list.push({ id: 'forkPick', c, pick: act.c, moves: S.fork.moves.map(m => new Sim(S.pos).move(m)) })
-  else if (act.t !== undefined) list.push({ id: 'gift', c, man: act.t, ch: make(c, after.pos.pc[act.t].t), sq: after.pos.at.indexOf(act.t) })
-  else if (act.p !== undefined) {
+  else if (act.t !== undefined) {
+    // Перенос с доски B: до двух фигур встают на свои клетки, затем обычный ход на A.
+    const board = S.gift?.pos, ids = [].concat(act.t), at = [...S.pos.at], pc = { ...S.pos.pc }
+    const men = board ? ids.flatMap(id => { const s = board.at.indexOf(id); return s < 0 ? [] : [{ id, ch: make(c, board.pc[id].t), sq: s }] }) : []
+    for (const m of men) { at[m.sq] = m.id; pc[m.id] = board.pc[m.id] }
+    list.push({ id: 'gift', c, men })
+    if (typeof act.m === 'string') move = new Sim({ ...S.pos, at, pc }).move(act.m)
+  } else if (act.p !== undefined) {
     const id = set + act.p
     if (id === 'charge2') {
       const i = after.line.length - 1, stops = [S.pos, ...S.line.slice(i).map(x => x.pos).reverse()]
       list.push({ id, c, undo: stops.slice(1).map((pos, j) => diff(stops[j], pos)) })
-      sim = new Sim(S.line[i].pos)
-      move = sim.move(act.k[0])
+      move = new Sim(S.line[i].pos).move(act.k[0])
     } else if (id === 'parallel2') {
       const old = S.line.findLast(x => x.c === c), B = new Sim(old.pos)
       const men = B.at.flatMap((x, s) => (x ? [B.man(x, s)] : []))
       const mv = old.mv && { from: parseSq(old.mv.slice(0, 2)), to: parseSq(old.mv.slice(2, 4)) }
       list.push({ id, c, men, old: mv, moveB: B.move(act.k[0]) })
     } else {
-      const { scene, last, hit: struck } = power(S, after, act, c, viewer, sim)
-      list.push(scene)
-      if (last) move = sim.move(last)
-      hit = struck ?? null
+      const out = power(S, after, act, c, viewer)
+      list.push(out.scene)
+      move = out.move
+      hit = out.hit
     }
-  } else move = sim.move(act.m)
+  } else move = new Sim(S.pos).move(act.m)
   hit = move?.cap ? move : hit
 
   // Ход показывает та сцена, которой он принадлежит; ворота делят его на вход и выход.
   if (move) {
     if (act.x === 1 && move.cap) move.hold = true
-    const twin = act.m !== undefined && S.pos.fx.find(f => f.kind === 'double' && f.pid === move.id)
     if (move.exit !== undefined) list.push({ id: 'gatePass', c, move })
-    else if (twin) list.push({ id: 'doubleMove', c, as: make(c, twin.as), move })
-    else if (list[0]?.id === 'pause1') list[0].steps.push(move)
     else if (list.length) list[0].move = move
   }
   if (act.x === 1 && hit) {
-    const boom = after.pos.pc[hit.id].fate !== null, to = hit.exit ?? hit.to
+    const boom = after.pos.pc[hit.id]?.fate !== null, to = hit.exit ?? hit.to
     hit.hold = boom
-    const steps = list[0]?.steps
-    if (boom && steps) steps.at(-1).hold = true
-    if (boom && list[0]?.id === 'shift2') list[0].hold = true
+    // Взрыв снимает обе фигуры сам: граду умения они не достаются.
+    const kill = list[0]?.kill
+    if (boom && kill) { list[0].kill = kill.filter(id => id !== hit.id && id !== hit.cap.id); if (!list[0].kill.length) delete list[0].kill }
     list.push({ id: boom ? 'boom' : 'boomQuiet', c, cells: [to, hit.cap.sq], by: { id: hit.id, ch: hit.ch, sq: to }, victim: hit.cap })
   } else if (hit) delete hit.hold
 
@@ -209,16 +210,11 @@ function story({ S, after, viewer, act, c, list, set }) {
         if (s >= 0 && act.x !== 1) ends.push({ ...end, why: 'time', sq: s })
         continue
       }
-      if (f.cells) { ends.push({...end,squares:f.concealed && !own?[27,28,35,36]:f.cells}); continue }
       if (f.kind === 'gates') { if (move?.exit === undefined || f.owner !== c) ends.push({ ...end, why: 'time', squares: [f.a, f.b] }); continue }
-      if (f.kind === 'field') { ends.push({ ...end, why: 'time', squares: FIELD.map(d => f.sq + d) }); continue }
+      if (f.cells) { ends.push({ ...end, why: 'time', squares: f.concealed && !own ? CENTER : f.cells }); continue }
       const from = S.pos.at.indexOf(f.pid), to = after.pos.at.indexOf(f.pid)
       if (from < 0) continue
-      if (f.kind === 'forecast' && after.pos.fx.some(x => x.kind === 'freeze' && x.pid === f.pid && !S.pos.fx.some(o => o.eid === x.eid))) {
-        list.push({ id: 'forecastHit', c: f.owner, man: f.pid, ch: new Sim(after.pos).char(f.pid), from, to, jump: move?.exit !== undefined })
-        continue
-      }
-      ends.push({ ...end, why: to < 0 ? 'taken' : f.kind === 'forecast' ? 'idle' : 'time', sq: to < 0 ? from : to, ...(f.as && { as: make(f.owner, f.as) }) })
+      ends.push({ ...end, why: to < 0 ? 'taken' : 'time', sq: to < 0 ? from : to })
     }
     list.push(...ends)
   }
@@ -235,12 +231,15 @@ function story({ S, after, viewer, act, c, list, set }) {
     list.push({ id: 'sideClose', c: (S.side ?? S.gift).by, why, moveB })
   } else if (list[0]?.id === 'parallel2' && !after.side) list.push({ id: 'sideClose', c, why: after.result ? 'result' : 'over', moveB: null })
 
-  // Возврат из укрытия и гибель в облаке могут случиться после обычного хода.
-  if (!list.some(p=>p.delta) && S.pos.fx.some(f=>f.kind==='cloud'||f.kind==='shelter') && !S.fork && !after.fork) {
-    const delta=diff(S.pos,after.pos)
-    const back=delta.back.filter(m=>S.pos.pc[m.id]?.fate==='hidden')
-    const gone=delta.gone.filter(m=>S.pos.fx.some(f=>f.kind==='cloud'&&f.cells.includes(m.sq)) && !after.pos.at[m.sq])
-    if (back.length||gone.length) list.push({id:'aftermath',c,back,gone})
+  // Метки могут вернуть укрытую фигуру или снять чужую и после обычного хода.
+  if (!list.some(p => p.delta || p.undo || p.id === 'gift') && S.pos.fx.length && !S.fork && !after.fork) {
+    const delta = diff(S.pos, after.pos)
+    const back = delta.back.filter(m => S.pos.pc[m.id]?.fate === 'hidden')
+    const gone = delta.gone.filter(m => {
+      const p = after.pos.pc[m.id]
+      return p.fate && p.fate !== 'hidden' && p.lost?.cause !== 'capture' && !(act.x === 1 && hit && m.id === hit.id)
+    })
+    if (back.length || gone.length) list.push({ id: 'aftermath', c, back, gone })
   }
   // Обычный ход виден сам по себе, если показывать больше нечего.
   if (move && list.length && act.m !== undefined && !list.some(x => x.move)) list[0].move = move
@@ -252,14 +251,9 @@ function story({ S, after, viewer, act, c, list, set }) {
 // взятие с миной — тоже: его покажет взрыв.
 function smashOf(p) {
   const one = m => (m?.cap && !m.hold ? [[m.cap.id]] : [])
-  if (p.delta?.gone.length && !p.delta.back.length) return [p.delta.gone.map(m=>m.id)]
-  if (p.id === 'pause1' || p.id === 'pause2') return p.steps.flatMap(one)
-  if (p.id === 'shift0' || p.id === 'shift2') return p.cap && !p.hold ? [[p.cap.id]] : []
-  if (p.id === 'charge1') return [p.pair.map(m => m.id)]
-  // Звёздный «Ремонт» разбирает свою пешку: это тоже уничтожение умением.
-  if (p.id === 'repair2') return [[p.donor.id]]
+  if (p.kill?.length) return [p.kill]
   if (p.id === 'boom') return [[p.victim.id, p.by.id]]
-  if (p.id === 'doubleMove' || p.id === 'gatePass') return one(p.move)
+  if (p.id === 'gatePass') return one(p.move)
   // Развилка: взятие в выбранной ветке сбывается только при выборе — это снятие фигуры умением.
   if (p.id === 'forkPick') return one(p.moves[p.pick])
   return []
@@ -277,8 +271,8 @@ const BEAT = {
 }
 export const DUR = { loud: { ...DURS.loud, ...BEAT.loud }, full: { ...DURS.full, ...BEAT.full } }
 export const MAX_SCENE = 8000
-const POWER = /^(pause|repair|charge|shift|foresight|gates|gravity|parallel)[012]$/
-export const isPower = p => POWER.test(p.id) || Object.hasOwn(EXTRA,p.id.slice(0,-1))
+// Сцена умения любого из наборов: ключ набора и номер умения.
+export const isPower = p => /^[a-z]+[012]$/.test(p.id) && Object.hasOwn(SETS, p.id.slice(0, -1))
 export const introOf = (p, mode) => (isPower(p) ? DUR[mode][p.id.endsWith('2') ? 'introStar' : 'intro'] : 0)
 
 // Где в очереди начинается и сколько длится каждая сцена; gaps — длины града ударов по порядку.

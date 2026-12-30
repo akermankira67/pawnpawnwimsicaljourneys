@@ -30,7 +30,7 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
   const n = led.played[c]
   const ctx = {
     base, get q() { return q }, set q(v) { q = v }, c, next: other(c), led, m, hits: pos.hits ?? [], events,
-    kill: (id, cause = 'power', by = null) => { if (q.pc[id] && !q.pc[id].fate && q.pc[id].t !== 'k') K.qKill(q, id, cause, by) },
+    kill: (id, cause = 'power', by = null) => { if (q.pc[id] && !q.pc[id].fate && q.pc[id].t !== 'k') { q = edit(q); K.qKill(q, id, cause, by) } },
     add: (kind, of, len, extra = {}) => {
       const until = len >= K.FOREVER ? K.FOREVER : of === c ? n + len : led.played[of] + len
       q.fx = [...q.fx, { eid: `${c}${n}${kind}.end${q.fx.length}`, kind, owner: extra.owner ?? c, of, until, ...extra }]
@@ -42,12 +42,15 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
     const h = EFFECTS[f.kind]?.end
     if (h && q.fx.some(x => x.eid === f.eid)) h(ctx, q.fx.find(x => x.eid === f.eid))
   }
-  q = fixRights(q)
+  // Хуки могли заглянуть в q через look(): дальше правим свежую копию, чтобы кэш не устарел.
+  q = fixRights(edit(q))
   q.fx = alive(q.fx, led)
   q.turn = other(c)
   q.ply = (pos.ply ?? 0) + 1
   q.hits = []
   q.half = pos.half + 1
+  // Эффекты, которые погаснут в конце следующей очереди: по ним её ходы проверяют безопасность короля.
+  q = K.markGone(q, led.played)
   q.ep = m?.dbl ? { sq: (m.from + m.to) / 2, id: m.id } : null
   delete q.ban
   return q
@@ -113,7 +116,7 @@ function rewindList(S) {
   const c = S.pos.turn, i = rewind(S, c)
   if (i < 0) return []
   // Расходы и погасшие метки не возвращаются, сроки идут по часам настоящего.
-  const old = S.line[i], base = { ...old.pos, fx: alive(old.pos.fx, S.led) }, fits = m => m.str !== old.mv
+  const old = S.line[i], base = K.markGone({ ...old.pos, fx: alive(old.pos.fx, S.led) }, S.led.played), fits = m => m.str !== old.mv
   return !inCheck(base, other(c)) && some(base, c, fits) ? [{ k: [], pos: base, base, line: S.line.slice(0, i), key: old.key, then: fits, note: '' }] : []
 }
 const CORE = {
@@ -159,6 +162,8 @@ function step(S, i, k) {
     }
     const P = POWERS[S.sets[c]][i]
     const node = P.node ? P.node(S, k, X) : plain(S, P, i, k)
+    // Свой король не остаётся под ударом и после истечения эффектов в конце очереди.
+    if (node?.raw && !node.raw.fork && !node.raw.undo && !node.raw.side && !P.board && K.exposed(node.raw.pos, c)) return null
     if (node?.raw && !node.raw.fork && node.view.pos) {
       node.view.pos = node.raw.undo ? node.raw.pos : P.board ? node.view.pos : closed(S, node.raw.base ?? S.pos, node.raw.pos, node.raw.m)
       if (!P.board && inCheck(node.view.pos, other(c))) node.view.check = true
@@ -169,7 +174,7 @@ function step(S, i, k) {
 
 // Список вариантов: { k: выборы, pos: позиция после них, then?: фильтр обычного хода | null, span, note, … }.
 function plain(S, P, i, k) {
-  const list = memo(S, 'list' + i, () => P.list(S, X).filter(e => e && (e.then || e.board || e.undo || !inCheck(e.pos, S.pos.turn))))
+  const list = memo(S, 'list' + i, () => P.list(S, X).filter(e => e && (e.then || e.board || e.undo || !K.exposed(e.pos, S.pos.turn)) && (e.board || safeAll(e.pos, S.pos.turn))))
   if (!list.length) return null
   const rest = list.filter(e => k.every((x, j) => j >= e.k.length || e.k[j] === x))
   const exact = rest.find(e => e.k.length === k.length && e.k.every((x, j) => x === k[j]))
@@ -207,6 +212,8 @@ function plain(S, P, i, k) {
     raw: { pos: doMove(box.pos, m), mid: box.pos, m, mv: e.quiet ? null : m.str, base: e.base, line: e.line, key: e.key, free: e.free, note: [e.note, K.san(box.pos, m)].filter(Boolean).join(', ') }
   }
 }
+// Хук safe(pos, f, c) эффектов: готовая позиция после умения стороны c допустима для эффекта f.
+const safeAll = (pos, c) => pos.fx.every(f => !EFFECTS[f.kind]?.safe || EFFECTS[f.kind].safe(pos, f, c))
 const rawEntry = (S, e) => ({ pos: e.pos, span: e.span, note: e.note, m: e.m ?? null, mv: e.mv ?? null, undo: e.undo, free: e.free, base: e.base, line: e.line, key: e.key })
 
 // Кэш шагов живёт по строке выбора, поэтому внутрь пускаем только числа, строки и null, и не больше шестнадцати.
@@ -252,7 +259,7 @@ function keyOf(S) {
   out.push(pos.at.flatMap((id, s) => (id && pos.pc[id].t === 'p' && pos.pc[id].moved && rankOf(s) === (pos.pc[id].c === 'w' ? 1 : 6) ? [s] : [])).join())
   out.push(pos.fx.map(f => {
     const { eid, owner, of, until, pid, h, s, ...data } = f
-    return [f.kind, owner, until - led.played[of], f.kind === 'mine' ? '' : pid ? at(pid) : '', f.kind === 'mine' ? '' : JSON.stringify(data)].join(':')
+    return [f.kind, owner, until >= K.FOREVER ? 'inf' : until - led.played[of], f.kind === 'mine' ? '' : pid ? at(pid) : '', f.kind === 'mine' ? '' : JSON.stringify(data)].join(':')
   }).sort().join(' '))
   for (const c of ['w', 'b']) {
     // Скрытый набор входит в ключ только после первого умения: иначе у двух программ ключи разошлись бы.
@@ -343,7 +350,7 @@ export function giftPos(S, ids) {
     if (!g) return null
     K.qRevive(q, id, g.sq)
   }
-  return inCheck(q, c) || inCheck(q, other(c)) || !some(q, c) ? null : fixRights(q)
+  return K.exposed(q, c) || inCheck(q, other(c)) || !some(q, c) ? null : fixRights(q)
 }
 
 // ---------- скрытая мина ----------
@@ -433,6 +440,11 @@ function rawOf(S, act) {
   const raw = step(S, act.p, act.k)?.raw
   if (!raw) return null
   const P = POWERS[S.sets[S.pos.turn]][act.p]
+  // Подрыв своей мины: соль известна своей программе, сопернику она нужна для проверки.
+  if (S.sets[S.pos.turn] === 'charge' && act.p === 1 && act.k[0] === 'm' && act.s === undefined) {
+    const f = S.pos.fx.find(f => f.kind === 'mine' && f.owner === S.pos.turn)
+    if (typeof f?.s === 'string') act = { ...act, s: f.s }
+  }
   if (P.check && !P.check(S, act, raw, X)) return null
   const mine = act.p === 0 && S.sets[S.pos.turn] === 'charge', veiled = act.k[0] === null
   if (veiled && typeof act.h !== 'string') return null

@@ -2,16 +2,12 @@
 // Порядок не важен: одна сцена — ровно в одном модуле, иначе ошибка при загрузке, а не тихая подмена.
 import * as extra from './extra.js'
 import * as common from './common.js'
-import * as pause from './pause.js'
-import * as repair from './repair.js'
 import * as charge from './charge.js'
-import * as shift from './shift.js'
 import * as foresight from './foresight.js'
 import * as gates from './gates.js'
-import * as gravity from './gravity.js'
 import * as parallel from './parallel.js'
 
-export const MODULES = { common, pause, repair, charge, shift, foresight, gates, gravity, parallel, extra }
+export const MODULES = { common, charge, foresight, gates, parallel, extra }
 
 export const SCENES = {}, WORDS = {}, OWNER = {}, SOUNDS = {}
 export const DURS = { loud: {}, full: {} }

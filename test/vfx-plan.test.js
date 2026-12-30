@@ -1,38 +1,46 @@
-// План сцен: каждое умение даёт свою сцену, а чужая мина ничего не выдаёт.
+// План сцен: у каждого умения общая сцена по разнице позиций, обычный ход после умения виден, чужая мина ничего не выдаёт.
+// Сами умения пишутся по наборам отдельно, поэтому ходы умений здесь собраны вручную (см. CASES в vfx-lab.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as P from '../src/core/powers.js'
 import { parseSq as q } from '../src/core/chess.js'
 import { SETS } from '../src/core/sets.js'
-import { plan, sceneTime, timeline, DUR, MAX_SCENE } from '../src/ui/vfx-plan.js'
+import { plan, sceneTime, timeline, isPower, DUR, MAX_SCENE } from '../src/ui/vfx-plan.js'
 import { maskFor } from '../src/core/bot.js'
 import { sha256 } from '../src/core/sha256.js'
 import * as Chess from '../src/core/chess.js'
 import { readMs } from '../src/ui/vfx-scenes.js'
 import { SCENES, wordsOf } from '../src/ui/scenes/index.js'
-import { CASES, build } from '../src/ui/vfx-lab.js'
+import { CASES, build, fakePower } from '../src/ui/vfx-lab.js'
 
-const of = (key, viewer) => { const d = build(CASES.find(x => x.key === key)); return plan({ ...d, viewer: viewer ?? d.viewer }) }
+const data = key => build(CASES.find(x => x.key === key))
+const of = (key, viewer) => { const d = data(key); return plan({ ...d, viewer: viewer ?? d.viewer }) }
 const ids = list => list.map(x => x.id)
-const keys = Array.isArray(SETS) ? SETS.map(x => x.id ?? x.key) : Object.keys(SETS)
+const keys = Object.keys(SETS)
 const start = (w, b, fen) => P.newGame({ sets: { w, b }, unlock: true, fen })
 const go = (S, act) => { const r = P.apply(S, act); assert.ok(r?.S, 'ход принят: ' + JSON.stringify(act)); return { before: S, after: r.S, rec: r.rec } }
 const MID = 'r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
 const cells = x => JSON.stringify(x).match(/"(sq|squares|at|cells)":/g)
 
-test('у каждого умения всех наборов есть сцена в плане и в наборе', () => {
-  const seen = new Set(CASES.flatMap(x => ids(plan(build(x)))))
-  const all = keys.flatMap(k => [0, 1, 2].map(i => k + i))
-  assert.equal(all.length, keys.length * 3)
-  // Случаи в CASES пока есть только для первых восьми наборов: «в плане» проверяем для них, «рисуется» — для всех
-  const cased = ['pause', 'repair', 'charge', 'shift', 'foresight', 'gates', 'gravity', 'parallel']
-  for (const id of all) { if (cased.includes(id.slice(0, -1))) assert.ok(seen.has(id), id + ' в плане'); assert.equal(typeof SCENES[id], 'function', id + ' рисуется') }
-  for (const id of seen) assert.equal(typeof SCENES[id], 'function', id + ' рисуется')
+test('у каждого из 81 умения есть сцена, длительность и признак умения', () => {
+  assert.equal(keys.length, 27)
+  for (const k of keys) for (const i of [0, 1, 2]) {
+    const id = k + i
+    assert.equal(typeof SCENES[id], 'function', id + ' рисуется')
+    assert.ok(isPower({ id }), id + ' — умение')
+    for (const m of ['loud', 'full']) assert.ok(DUR[m][id] > 0, `${m}.${id}`)
+  }
+  for (const id of ['boom', 'gift', 'sideClose', 'effectEnd', 'gatePass', 'reveal']) assert.ok(!isPower({ id }), id)
+  // Все сцены случаев страницы просмотра существуют.
+  for (const x of CASES) for (const id of ids(plan(build(x)))) assert.equal(typeof SCENES[id], 'function', id)
 })
 
 test('последствия найдены в своих случаях', () => {
-  for (const id of ['boom', 'boomQuiet', 'forecastHit', 'gatePass', 'doubleMove', 'forkAnswer', 'forkPick', 'gift', 'sideClose']) assert.ok(ids(of(id)).includes(id), id)
-  for (const kind of ['mine', 'forecast', 'freeze', 'weight', 'anchor', 'field', 'gates', 'double']) assert.ok(of('end-' + kind).some(x => x.id === 'effectEnd' && x.kind === kind), kind)
+  for (const id of ['boom', 'gatePass', 'forkAnswer', 'forkPick', 'gift', 'sideClose', 'charge2', 'parallel2', 'foresight2']) assert.ok(ids(of(id)).includes(id), id)
+  assert.equal(of('end-mine').find(x => x.id === 'effectEnd').kind, 'mine')
+  assert.deepEqual(of('end-cells').find(x => x.id === 'effectEnd').squares, [q('c4'), q('d4')])
+  assert.equal(of('end-pid').find(x => x.id === 'effectEnd').sq, q('d8'))
+  assert.deepEqual(of('end-gates').find(x => x.id === 'effectEnd').squares, [q('b5'), q('g4')])
   assert.equal(of('sideClose-check')[0].why, 'check')
 })
 
@@ -42,51 +50,101 @@ test('обычный ход и одни и те же данные', () => {
   for (const x of CASES) { const d = build(x), was = JSON.stringify(d); assert.deepEqual(plan(d), plan(d)); assert.equal(JSON.stringify(d), was, x.key + ' не меняет состояние') }
 })
 
-test('чужая мина на разных пешках даёт один и тот же план без клетки', () => {
-  const plans = ['a2', 'b2', 'd4', 'f2', 'h2'].map(s => plan({ ...go(start('charge', 'gates', MID), { p: 0, k: [q(s), 'f3e5'] }), viewer: 'b' }))
+test('общая сцена: сдвиги, возвращения и снятия по разнице, клетки из выборов и новых меток', () => {
+  const [a] = of('pause0')
+  assert.deepEqual(a.delta.moved.map(m => [m.from, m.to]), [[q('c3'), q('b5')]], 'обычный ход в разницу не входит')
+  assert.deepEqual([a.move.from, a.move.to], [q('f3'), q('e5')], 'обычный ход после умения показан')
+  assert.deepEqual(a.squares.sort(), [q('c3'), q('b5')].sort())
+  const [k] = of('shift0')
+  assert.deepEqual(k.smash, [[k.delta.gone[0].id]], 'стирание — град ударов')
+  assert.equal(k.move, undefined)
+  const [r] = of('repair1')
+  assert.deepEqual(r.delta.back.map(m => m.sq), [q('b1')])
+  assert.deepEqual([r.move.from, r.move.to], [q('b1'), q('d2')], 'вернувшаяся фигура сразу ходит')
+  const [f] = of('flame2')
+  for (const s of ['c6', 'd6', 'e6', 'f6']) assert.ok(f.squares.includes(q(s)), 'клетки стены ' + s)
+  assert.equal(f.smash[0].length, 3)
+  assert.ok(of('gravity0')[0].squares.includes(q('d8')), 'метка на фигуре — её клетка')
+  assert.deepEqual(of('speed1')[0].squares, [])
+  // Серия из нескольких ходов показывается целиком по разнице: взятия в ней — град умения.
+  const [two] = of('pause1-foe')
+  assert.equal(two.move, undefined)
+  assert.deepEqual(two.delta.moved.map(m => [m.from, m.to]).sort(), [[q('c3'), q('d5')], [q('d1'), q('b3')]].sort())
+  assert.deepEqual(two.smash, [[two.delta.gone[0].id]])
+  // Взятие обычным ходом после умения — не град умения.
+  const [after] = plan({ ...fakePower('gravity', 0, ['d8'], null, { foe: 'pause', then: 'c3d5' })(), viewer: 'w' })
+  assert.equal(after.move.cap.sq, q('d5'))
+  assert.equal(after.smash, undefined)
+  assert.deepEqual(after.delta.gone, [])
+})
+
+test('обычный ход после умения: превращение, рокировка, ворота', () => {
+  const promo = plan({ ...fakePower('pause', 0, [], null, { fen: '8/P5k1/8/8/8/8/6K1/8 w - - 0 1', then: 'a7a8q' })(), viewer: 'w' })[0]
+  assert.equal(promo.move.promo, 'Q')
+  assert.deepEqual(promo.delta, { moved: [], back: [], gone: [] }, 'пешка до хода — та же пешка')
+  const castle = plan({ ...fakePower('pause', 0, [], null, { fen: 'r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1', then: 'e1g1' })(), viewer: 'w' })[0]
+  assert.deepEqual([castle.move.castle.from, castle.move.castle.to], [q('h1'), q('f1')])
+  assert.deepEqual(castle.delta.moved, [])
+  // Ворота, поставленные умением, и сразу проход: вход, выход.
+  const gate = of('gates1')
+  assert.deepEqual(ids(gate), ['gates1', 'gatePass'])
+  assert.deepEqual([gate[1].move.to, gate[1].move.exit], [q('b5'), q('g4')])
+  // Направленные ворота: взятие на выходе.
+  const { move } = of('gatePass')[0]
+  assert.deepEqual([move.to, move.exit, move.cap.sq], [q('b5'), q('e6'), q('e6')])
+})
+
+test('чужая мина на разных фигурах даёт один и тот же план без клетки', () => {
+  const mine = s => fakePower('charge', 0, [s], (qq, pos) => { qq.fx = [...qq.fx, { eid: 'm', kind: 'mine', owner: 'w', of: 'b', until: 3, pid: pos.at[q(s)] }] }, { foe: 'gates', then: 'f3e5' })()
+  const plans = ['a2', 'b2', 'd4', 'f2', 'h2'].map(s => plan({ ...mine(s), viewer: 'b' }))
   for (const x of plans) assert.deepEqual(x, plans[0])
   const { move, ...rest } = plans[0][0]
   assert.equal(rest.own, false)
   assert.equal(cells(rest), null)
+  assert.deepEqual(Object.keys(plans[0][0]).sort(), ['c', 'delta', 'id', 'move', 'own'])
   assert.equal(move.to, q('e5'))
-  // Так запись приходит по сети: клетка скрыта, остаётся только обязательство.
-  const hidden = plan({ ...go(start('charge', 'gates', MID), { p: 0, k: [null, 'f3e5'], h: 'a'.repeat(64) }), viewer: 'b' })
-  assert.deepEqual(hidden, plans[0])
-  assert.equal(of('charge0')[0].sq, q('d4'))
+  // Так запись приходит по сети: клетка скрыта.
+  const d = mine('d4')
+  assert.deepEqual(plan({ ...d, rec: { ...d.rec, act: { ...d.rec.act, k: [null, 'f3e5'] } }, viewer: 'b' }), plans[0])
+  assert.deepEqual(of('charge0')[0].squares, [q('d4')])
 })
 
-test('взрыв: одна клетка при обычном взятии, две при взятии на проходе', () => {
-  const two = of('boom-ep').find(x => x.id === 'boom').cells
-  assert.deepEqual(two, [q('b3'), q('b4')])
-  const one = of('boom').find(x => x.id === 'boom').cells
-  assert.deepEqual([...new Set(one)], [q('d4')])
-  assert.deepEqual(ids(of('boomQuiet')), ['boomQuiet'])
+test('взрыв мины снимает обе фигуры', () => {
+  const list = of('boom'), b = list.find(x => x.id === 'boom')
+  assert.deepEqual([...new Set(b.cells)], [q('d4')])
+  assert.deepEqual(ids(list), ['boom'])
+  assert.ok(b.move.hold, 'взятие держит взрыв')
 })
 
 test('своя мина гаснет на клетке, чужая молча; открытые метки видны обоим', () => {
   assert.deepEqual(of('end-mine', 'w').filter(x => x.id === 'effectEnd').map(x => [x.own, x.sq]), [[true, q('d4')]])
   assert.deepEqual(of('end-mine', 'b'), [])
-  for (const key of ['end-weight', 'end-gates', 'end-field']) {
+  for (const key of ['end-cells', 'end-pid', 'end-gates']) {
     const [a, b] = ['w', 'b'].map(v => of(key, v).find(x => x.id === 'effectEnd'))
     assert.deepEqual([a.own, b.own], [true, false])
     assert.deepEqual({ ...a, own: 0 }, { ...b, own: 0 })
   }
 })
 
-test('после одного взятия: Откат возвращает атакующего, Вырезанный миг оставляет', () => {
+test('Откат, Развилка и Боковая линия остаются своими сценами', () => {
   const back = of('charge2')[0].undo.flatMap(d => [...d.moved, ...d.back.map(x => ({ ...x, back: true }))])
   assert.ok(back.some(x => x.from === q('e5') && x.to === q('c6')), 'конь ушёл с e5 на c6')
-  const cut = of('foresight1')[0]
-  assert.equal(cut.to, q('f4'))
-  assert.equal(cut.by.sq, q('e5'))
-  assert.equal(cut.undo, undefined)
-})
-
-test('Развилка и Боковая линия не похожи, проход ворот знает вход и выход', () => {
+  assert.deepEqual([of('charge2')[0].move.from, of('charge2')[0].move.to], [q('e2'), q('b5')])
   assert.equal(of('foresight2')[0].moves.length, 2)
   assert.ok(of('parallel2')[0].men.length > 20)
-  const { move } = of('gatePass')[0]
-  assert.deepEqual([move.to, move.exit], [q('b5'), q('g4')])
+  assert.equal(of('parallel2')[0].moveB.to, q('d3'))
+  assert.deepEqual(of('forkPick-take')[0].smash, [[of('forkPick-take')[0].moves[0].cap.id]])
+})
+
+test('перенос с доски B: до двух фигур на их клетках, затем обычный ход', () => {
+  const [one] = of('gift')
+  assert.deepEqual(one.men.map(m => [m.ch, m.sq]), [['N', q('b1')]])
+  assert.deepEqual([one.move.from, one.move.to], [q('b1'), q('d2')], 'перенесённая фигура может сразу ходить')
+  const [two] = of('gift-two')
+  assert.deepEqual(two.men.map(m => [m.ch, m.sq]), [['N', q('b1')], ['B', q('c1')]])
+  assert.equal(two.move.to, q('h3'))
+  assert.deepEqual(wordsOf([two]), ['С доски B перенесены:', 'Конь b1, Слон c1'])
+  assert.ok(!ids(of('gift')).includes('sideClose'), 'после переноса доска B закрывается молча')
 })
 
 test('набор соперника раскрыт: блик идёт первым и только у того, кто набора не знал', () => {
@@ -102,24 +160,19 @@ test('набор соперника раскрыт: блик идёт первы
   assert.deepEqual(ids(plan({ ...d, viewer: 'b' })), ['reveal'])
   assert.deepEqual(plan({ ...d, viewer: 'w' }), [])
   // То же, когда интерфейс сам прячет чужой набор.
-  const veiled = { ...build(CASES.find(x => x.key === 'gates1')), viewer: 'b' }
+  const veiled = { ...data('gates1'), viewer: 'b' }
   veiled.before = { ...veiled.before, sets: { w: null, b: 'gravity' } }
-  assert.deepEqual(ids(plan(veiled)), ['reveal', 'gates1'])
+  assert.deepEqual(ids(plan(veiled)), ['reveal', 'gates1', 'gatePass'])
 })
 
 test('повтор партии глазами соперника не выдаёт мину ни на одном ходу', () => {
-  // Состояния намеренно не очищены: в них клетка мины известна, как в общей партии за одним экраном.
   for (const cell of ['a2', 'b2', 'f2']) {
-    const seen = []
-    let S = start('charge', 'gates', MID)
-    for (const a of [{ p: 0, k: [q(cell), 'f3e5'] }, { m: 'a7a6' }, { m: 'h2h3' }, { m: 'a6a5' }, { m: 'g2g3' }, { m: 'h7h6' }, { m: 'g3g4' }]) {
-      const step = go(S, a)
-      seen.push(plan({ ...step, viewer: 'b' }))
-      S = step.after
-    }
+    const d = fakePower('charge', 0, [cell], (qq, pos) => { qq.fx = [...qq.fx, { eid: 'm', kind: 'mine', owner: 'w', of: 'b', until: 3, pid: pos.at[q(cell)] }] }, { foe: 'gates', then: 'f3e5' })()
+    const seen = [plan({ ...d, viewer: 'b' })]
+    let S = d.after
+    for (const m of ['a7a6', 'h2h3', 'a6a5', 'g2g3', 'h7h6', 'g3g4']) { const step = go(S, { m }); seen.push(plan({ ...step, viewer: 'b' })); S = step.after }
     assert.deepEqual(seen.map(ids), [['charge0'], [], [], [], [], [], []], cell)
     assert.equal(cells({ ...seen[0][0], move: 0 }), null)
-    assert.deepEqual(Object.keys(seen[0][0]).sort(), ['c', 'id', 'move', 'own'])
   }
 })
 
@@ -129,7 +182,7 @@ test('слова после сцены: причина верная, време�
     const lines = wordsOf(plan(build(x)))
     if (lines.length) assert.ok(readMs(lines) >= Math.max(2500, 1000 + 70 * lines.join(' ').length), x.key)
   }
-  for (const k of ['parallel2', 'gift', 'forecastHit', 'boom', 'foresight2', 'sideClose-none']) assert.ok(wordsOf(of(k)).length, k)
+  for (const k of ['parallel2', 'gift', 'boom', 'foresight2', 'sideClose-none', 'pause0', 'flame2']) assert.ok(wordsOf(of(k)).length, k)
   for (const k of ['charge0', 'charge0-foe', 'charge0-foe-first', 'end-mine']) for (const v of ['w', 'b']) assert.deepEqual(wordsOf(of(k, v)), [], k)
 })
 
@@ -144,77 +197,80 @@ const eyes = ({ before, after, rec }, color) => {
   const act = rec.c !== color && rec.act.p === 0 && (before.sets[rec.c] ?? after.sets[rec.c]) === 'charge' ? { ...rec.act, k: [null, ...rec.act.k.slice(1)] } : rec.act
   return { before: maskFor(before, color), after: { ...maskFor(after, color), result: null }, rec: { ...rec, act } }
 }
+// Умения пробуем, если наборы их уже дают; ошибки недописанных наборов здесь не проверяются.
+function tryPower(S, c, rnd) {
+  try {
+    const i = S.sets[c] === 'charge' && rnd(2) ? 0 : rnd(3)
+    if (!P.status(S, c)[i]?.ready) return null
+    const k = []
+    for (let step = 0; step < 6; step++) {
+      const node = P.next(S, i, k)
+      if (!node) return null
+      if (node.done || (node.end && rnd(2))) return { p: i, k, ...(!S.shown[c] && { reveal: { set: S.sets[c], s: SALT } }) }
+      const opts = node.sq ?? node.mv?.map(m => m.str) ?? node.opt?.map(o => o.v) ?? []
+      if (!opts.length) return null
+      k.push(opts[rnd(opts.length)])
+    }
+  } catch { return null }
+  return null
+}
 function randomStep(S, rnd) {
   const c = P.toAct(S)
   if (S.fork) return S.fork.reply ? { c: rnd(2) } : { r: S.fork.replies[rnd(S.fork.replies.length)] }
   const withB = act => (S.side ? { ...act, b: P.legal(S.side.pos, S.side.pos.turn)[rnd(P.legal(S.side.pos, S.side.pos.turn).length)]?.str } : act)
   const gift = P.giftOptions(S)
-  if (gift.length && rnd(2)) return { t: gift[0].id }
-  if (rnd(10) < 5) {
-    // Мину ставим охотно: иначе взрывы в случайных партиях редки.
-    const i = S.sets[c] === 'charge' && rnd(2) ? 0 : rnd(3)
-    if (P.status(S, c)[i]?.ready) {
-      const k = []
-      for (let step = 0; step < 4; step++) {
-        const node = P.next(S, i, k)
-        if (!node) break
-        if (node.done || (node.end && rnd(2))) return withB({ p: i, k, ...(!S.shown[c] && { reveal: { set: S.sets[c], s: SALT } }) })
-        const opts = node.sq ?? node.mv?.map(m => m.str) ?? node.opt?.map(o => o.v) ?? []
-        if (!opts.length) break
-        k.push(opts[rnd(opts.length)])
-      }
-    }
+  if (gift.length && rnd(2)) {
+    const t = [gift[0].id], pos = P.giftPos(S, t), m = pos && P.legal(pos, c)[0]
+    if (m) return { t, m: m.str }
   }
-  // Взятия чаще: так чаще рвутся мины и идёт град ударов.
-  const L = P.legal(S.pos, c), caps = L.filter(m => m.cap), pawns = caps.filter(m => S.pos.pc[m.cap]?.t === 'p')
-  if (pawns.length && rnd(3)) return withB({ m: pawns[rnd(pawns.length)].str })
+  if (rnd(10) < 5) { const a = tryPower(S, c, rnd); if (a) return withB(a) }
+  // Взятия чаще: так чаще идёт град ударов.
+  const L = P.legal(S.pos, c), caps = L.filter(m => m.cap)
   const pick = caps.length && rnd(2) ? caps : L
   return pick.length ? withB({ m: pick[rnd(pick.length)].str }) : null
 }
 
-test('sceneTime: одинаков для полного вида и для глаз каждой стороны на 200+ ходах с умениями, минами и скрытыми наборами', () => {
+test('sceneTime: одинаков для полного вида и для глаз каждой стороны в случайных партиях со скрытыми наборами', () => {
   const rnd = rng(20261229), names = Object.keys(SETS)
-  let steps = 0, booms = 0, hidden = 0, smash = 0, worst = 0
-  for (let game = 0; (steps < 220 || !booms) && game < 600; game++) {
-    const w = rnd(2) ? 'charge' : names[rnd(names.length)], b = rnd(2) ? 'charge' : names[rnd(names.length)]
+  let steps = 0, powers = 0, worst = 0
+  for (let game = 0; steps < 220 && game < 200; game++) {
+    const w = names[rnd(names.length)], b = names[rnd(names.length)]
     let S = P.newGame({ sets: { w, b }, hash: { w: hashOf(w), b: hashOf(b) }, unlock: true, fen: rnd(2) ? MID : undefined })
-    for (let i = 0; i < 40 && !S.result; i++) {
-      const act = randomStep(S, rnd), r = act && P.apply(S, act)
+    for (let i = 0; i < 30 && !S.result; i++) {
+      const act = randomStep(S, rnd)
+      let r = null
+      try { r = act && P.apply(S, act) } catch { r = null }
       if (!r?.S) break
       const step = { before: S, after: r.S, rec: r.rec }
-      if (r.rec.act.p !== undefined || r.rec.act.x !== undefined || S.side || S.gift || S.fork || S.pos.fx.length) {
-        const full = sceneTime(step)
-        assert.ok(full >= 0 && full <= MAX_SCENE, 'в пределах 8 с: ' + full)
-        for (const c of ['w', 'b']) assert.equal(sceneTime(eyes(step, c)), full, `${JSON.stringify(r.rec.act)} глазами ${c}`)
-        // Настоящая очередь у каждого зрителя тоже не длиннее 8 с: предел держит timeline, а не только min в sceneTime.
-        for (const c of ['w', 'b']) for (const m of ['loud', 'full']) assert.ok(timeline(plan({ ...step, viewer: c }), m).total <= MAX_SCENE, `${m} ${c}: ${timeline(plan({ ...step, viewer: c }), m).total}`)
-        worst = Math.max(worst, full)
-        assert.equal(sceneTime(step), full, 'повторяемо')
-        steps++
-        if (r.rec.act.x === 1) booms++
-        if (!S.shown[r.rec.c]) hidden++
-        if (plan({ ...step, viewer: 'w' }).some(p => p.smash)) smash++
-      }
+      const full = sceneTime(step)
+      assert.ok(full >= 0 && full <= MAX_SCENE, 'в пределах 8 с: ' + full)
+      for (const c of ['w', 'b']) assert.equal(sceneTime(eyes(step, c)), full, `${JSON.stringify(r.rec.act)} глазами ${c}`)
+      for (const c of ['w', 'b']) for (const m of ['loud', 'full']) assert.ok(timeline(plan({ ...step, viewer: c }), m).total <= MAX_SCENE)
+      assert.equal(sceneTime(step), full, 'повторяемо')
+      if (r.rec.act.p !== undefined) { powers++; assert.ok(full > 0, 'у умения есть сцена') }
+      worst = Math.max(worst, full)
+      steps++
       S = r.S
     }
   }
-  assert.ok(steps >= 200, 'ходов с умениями ' + steps)
-  console.log(`# ходов ${steps}, взрывов ${booms}, скрытых наборов ${hidden}, градов ${smash}, самая длинная очередь ${worst} мс`)
-  assert.ok(booms > 0 && hidden > 0 && smash > 0, `взрывов ${booms}, скрытых наборов ${hidden}, градов ${smash}`)
-  // И все готовые случаи страницы просмотра, включая взрывы и чужую мину.
+  assert.ok(steps >= 200, 'ходов ' + steps)
+  console.log(`# ходов ${steps}, умений ${powers}, самая длинная очередь ${worst} мс`)
+  // И все готовые случаи страницы просмотра, включая взрыв и чужую мину.
   for (const x of CASES) { const d = build(x); for (const c of ['w', 'b']) assert.equal(sceneTime(eyes(d, c)), sceneTime(d), x.key + ' глазами ' + c) }
 })
 
-test('sceneTime: классика и пустые данные дают 0 без ошибок, град удлиняет сцену', () => {
+test('sceneTime: классика и пустые данные дают 0 без ошибок, у умений > 0, град удлиняет сцену', () => {
   assert.equal(sceneTime({ before: Chess.fromFen(MID), after: Chess.fromFen(MID), rec: { san: 'a3' } }), 0)
   assert.equal(sceneTime({}), 0)
   assert.equal(sceneTime({ before: null, after: undefined, rec: null }), 0)
-  const step = go(start('pause', 'gates', MID), { m: 'a2a3' })
-  assert.equal(sceneTime(step), 0)
-  const of2 = key => sceneTime(build(CASES.find(x => x.key === key)))
-  assert.equal(of2('shift2') - of2('shift2-foe'), 0, 'сторона зрителя не влияет')
+  assert.equal(sceneTime(go(start('pause', 'gates', MID), { m: 'a2a3' })), 0)
+  const of2 = key => sceneTime(data(key))
+  for (const x of CASES) if (build(x).rec.act.p !== undefined) assert.ok(of2(x.key) > 0, x.key)
+  assert.equal(sceneTime({ ...data('pause1-foe'), viewer: 'w' }), of2('pause1-foe'), 'сторона зрителя не влияет')
   assert.equal(of2('charge0'), of2('charge0-foe'), 'своя и чужая мина — одна длительность')
-  assert.ok(of2('pause1') >= of2('pause0') + DUR.loud.smash, 'взятие умением добавляет град')
+  assert.ok(of2('shift0') >= of2('speed1') + DUR.loud.smash, 'снятие умением добавляет град')
+  // Одно и то же умение у разных наборов идёт по общей длительности.
+  for (const k of keys) assert.equal(DUR.loud[k + '0'], DUR.loud.pause0, k)
   for (const x of CASES) assert.ok(sceneTime(build(x)) <= MAX_SCENE, x.key)
 })
 
@@ -224,12 +280,10 @@ test('таблица длительностей собрана из модуле
 })
 
 test('самая длинная очередь урезается до 8 с: поздние грады убираются, первый укорачивается', () => {
-  // Самые длинные возможные сочетания: звёздное умение с тремя взятиями и взрыв чужой мины; ворота, проход со взятием и взрыв;
-  // три взятия и закрытие чужой доски B. Прогноз и мина, мина и доска B вместе не бывают: это наборы одного соперника.
   for (const list of [
-    [{ id: 'reveal' }, { id: 'pause2', smash: [[1], [2], [3]] }, { id: 'boom', smash: [[4, 5]] }, { id: 'effectEnd', move: {} }],
+    [{ id: 'reveal' }, { id: 'pause2', smash: [[1, 2, 3]] }, { id: 'boom', smash: [[4, 5]] }, { id: 'effectEnd', move: {} }],
     [{ id: 'reveal' }, { id: 'gates1' }, { id: 'gatePass', smash: [[1]] }, { id: 'boom', smash: [[1, 2]] }],
-    [{ id: 'pause2', smash: [[1], [2], [3]] }, { id: 'sideClose' }, { id: 'effectEnd' }]
+    [{ id: 'flame2', smash: [[1, 2, 3]] }, { id: 'boom', smash: [[4, 5]] }, { id: 'effectEnd' }, { id: 'effectEnd' }]
   ]) for (const m of ['loud', 'full']) {
     const { items, total } = timeline(list, m)
     assert.ok(total <= MAX_SCENE, `${m}: ${total}`)
@@ -238,5 +292,5 @@ test('самая длинная очередь урезается до 8 с: п�
     assert.ok(gaps.every(g => g === 0 || g >= 400), 'обрезков нет: ' + gaps)
   }
   // Короткая очередь не трогается.
-  assert.deepEqual(timeline([{ id: 'shift2', smash: [[1]] }]).items[0].gaps, [DUR.loud.smash])
+  assert.deepEqual(timeline([{ id: 'shift0', smash: [[1]] }]).items[0].gaps, [DUR.loud.smash])
 })

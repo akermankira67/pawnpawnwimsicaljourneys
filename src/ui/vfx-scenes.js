@@ -286,7 +286,7 @@ export class Stage {
   raise(id) { const m = this.men.get(id); this.crew.append(m.root); return m }
   // Значок на клетке: чужие для сцены остаются, снимаемый уходит вместе с меткой.
   mute(s, t, kind = null) {
-    const cell = this.board.badgeEl?.(s), el = kind ? cell?.querySelector(`[data-kind=${kind}]`) : cell
+    const cell = this.board.badgeEl?.(s), el = kind ? cell?.querySelector(`[data-kind="${kind}"]`) : cell
     if (el) this.T.at(el, 'opacity', t, 0)
   }
   // Пунктир между воротами, если пара на доске одна.
@@ -626,8 +626,10 @@ function fold(B, t0, t1) {
 // ---------- спокойный режим ----------
 const TINT = { pause: GOLD, repair: TEAL, charge: ROSE, shift: COBALT, foresight: RED, gates: AZURE, gravity: LIME, parallel: '#B798EF' }
 for (const [key,set] of Object.entries(EXTRA)) TINT[key]=set.color
-const KIND = { mine: ROSE, forecast: RED, freeze: RED, weight: LIME, anchor: LIME, field: LIME, gates: AZURE, double: '#B798EF' }
-const tintOf = p => (p.id === 'effectEnd' ? KIND[p.kind] : TINT[p.id.slice(0, -1)] ?? (/^boom/.test(p.id) ? ROSE : /^for/.test(p.id) ? RED : p.id === 'gatePass' ? AZURE : '#B798EF'))
+const KIND = { mine: ROSE, freeze: RED, gates: AZURE }
+// Цвет метки: свой у встроенных, у «<набор>.<имя>» — цвет набора.
+const kindTint = kind => KIND[kind] ?? TINT[String(kind).split('.')[0]] ?? ROSE
+const tintOf = p => (p.id === 'effectEnd' ? kindTint(p.kind) : TINT[p.id.slice(0, -1)] ?? (/^boom/.test(p.id) ? ROSE : /^for/.test(p.id) ? RED : p.id === 'gatePass' ? AZURE : '#B798EF'))
 // Какие клетки обвести: [клетка, подпись] до и после. Чужая мина клеток не даёт.
 function touched(p) {
   const out = []
@@ -635,7 +637,7 @@ function touched(p) {
   else if (p.moves && p.id === 'foresight2') p.moves.forEach((m, i) => out.push([m.from, null], [m.to, i ? 'II' : 'I']))
   else if (p.id === 'forkAnswer') out.push([p.moves[0].from, null], [p.moves[0].to, null])
   else if (p.moves) return out
-  else if (p.pair) p.pair.forEach(x => out.push([x.sq ?? x, p.id === 'gates1' ? 'I' : p.id === 'charge1' ? '×' : null]))
+  else if (p.id === 'gift') p.men.forEach(m => out.push([m.sq, null]))
   else if (p.squares) p.squares.forEach(s => out.push([s, null]))
   else if (p.cells) p.cells.forEach(s => out.push([s, p.id === 'boom' ? '×' : null]))
   else if (p.undo) p.undo.forEach((u, i) => u.moved.forEach(m => out.push([m.to, '−' + (i + 1)])))
@@ -644,7 +646,7 @@ function touched(p) {
     if (p.at !== undefined) out.push([p.at, '×'])
     if (p.donor) out.push([p.donor.sq, '×'])
     if (p.to !== undefined) out.push([p.to, p.back ? '−' + p.back : p.cap ? '×' : null])
-    if (p.sq !== undefined) out.push([p.sq, p.id === 'gravity0' ? '≤2' : null])
+    if (p.sq !== undefined) out.push([p.sq, null])
   }
   if (p.id === 'gatePass') out.push([p.move.to, 'I'], [p.move.exit, 'I'])
   return out
@@ -716,4 +718,4 @@ export function unmark(S, before, after, list, t) {
 }
 
 // Общие приёмы: ими пользуются scenes/*.js и vfx-loud.js.
-export { AZURE, BODY, BRASS, COAL, COBALT, GOLD, GRAPH, KIND, LIME, MILK, NS, PIECES, PINK, PLUM, RED, REST, ROSE, STRIPES, TAU, TEAL, TINT, angle, ban, bars, checker, circle, clamp, clamps, crack, deg, dice, disc, dot, fold, gear, grooves, inner, mid, motes, n1, path, pleat, polar, poly, px, rays, room, ruler, seams, shape, star, stars, tail, text, ticks, tintOf, tone, touched }
+export { AZURE, BODY, BRASS, COAL, COBALT, GOLD, GRAPH, KIND, LIME, MILK, NS, PIECES, PINK, PLUM, RED, REST, ROSE, STRIPES, TAU, TEAL, TINT, angle, ban, bars, checker, circle, clamp, clamps, crack, deg, dice, disc, dot, fold, gear, grooves, inner, mid, motes, n1, path, pleat, polar, poly, px, rays, room, ruler, seams, shape, star, stars, tail, text, ticks, tintOf, kindTint, tone, touched }
