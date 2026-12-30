@@ -180,23 +180,27 @@ test('просмотр выборов без подтверждения ниче
 
 // ---------- Звезда: один раз за партию с 8-го собственного хода ----------
 const ARMY = c => [['q', 'd'], ['r', 'a'], ['r', 'h'], ['b', 'c'], ['b', 'f'], ['n', 'b'], ['n', 'g']].map(([t, f]) => lost(c, t, f + (c === 'w' ? 1 : 8)))
-test('звезда: закрыта на 7-м собственном ходу и открыта на 8-м', () => {
-  assert.equal(P.STAR_FROM, 8)
-  assert.equal(P.FIRST, 4)
-  assert.equal(P.STAR_LOSS, undefined, 'порога по потерям больше нет')
-  assert.deepEqual(timed('pause').led.ready, { w: [4, 4, 8], b: [4, 4, 8] })
-  let S = rounds(timed('pause'), 1, 6)
+test('звезда: открывается после потери 13 очков и остаётся открытой', () => {
+  assert.deepEqual([P.FIRST, P.STAR_LOSS, P.STAR_CD], [4, 13, 8])
+  assert.deepEqual(timed('pause').led.ready, { w: [4, 4, 4], b: [4, 4, 4] })
+  // До начала потеряны ферзь и конь: 12 очков, звезда закрыта.
+  let S = rounds(timed('pause', 'pause', [lost('w', 'q', 'd1'), lost('w', 'n', 'b1')]), 1, 3)
   const star = P.status(S, 'w')[2]
-  assert.deepEqual([star.ready, star.wait, star.spent, star.why], [false, 1, false, 'Ждать ходов: 1'])
-  assert.equal(P.next(S, 2, []), null)
-  no(S, use(2, 'g2g3'), 'седьмой ход')
-  S = rounds(S, 7, 7)
+  assert.deepEqual([star.ready, star.open, star.loss, star.need, star.why], [false, false, 12, 1, 'Откроется после потери 13 очков: осталось 1'])
+  assert.deepEqual(ready(S), [true, true, false])
+  no(S, use(2, 'e2e4'), 'двенадцать очков')
+  // Чёрные берут пешку: 13 очков, звезда открыта сразу после их очереди.
+  S = go(S, 'e2e4', 'd7d5', 'h2h3')
+  const out = P.apply(S, { m: 'd5e4' })
+  assert.ok(out.rec.events.includes('Звезда белых открыта'))
+  S = out.S
+  assert.deepEqual([S.led.open.w, S.led.open.b], [true, false])
   assert.deepEqual(ready(S), [true, true, true])
-  assert.equal(P.status(S, 'w')[2].why, null)
-  see(go(S, use(2, 'h2h3', 'h3h4')), { h4: 'P', h2: null })
-  // У чёрных свой счёт: на их седьмом ходу звезда закрыта, на восьмом открыта.
-  assert.equal(ready(go(rounds(timed('pause'), 1, 6), W[6]), 'b')[2], false)
-  assert.equal(ready(go(S, W[7]), 'b')[2], true)
+  see(go(S, use(2, 'h3h4', 'g2g3')), { h4: 'P', g3: 'P' })
+  // Звезда не закрывается, когда потерянная фигура возвращается.
+  const R = go(game(START, 'repair', 'pause', { lost: [lost('w', 'q', 'd1'), lost('w', 'r', 'a1')] }), 'e2e4', 'e7e5')
+  assert.equal(R.led.open.w, true)
+  assert.equal(go(R, use(1, 'e2', 'g1f3'), 'a7a6').led.open.w, true)
 })
 test('стоимость потерь (для показа) по исходному типу', () => {
   const price = gone => P.lossOf(timed('pause', 'pause', gone).pos, 'w')
@@ -205,32 +209,38 @@ test('стоимость потерь (для показа) по исходно�
   const S = go(game('r3k3/1P6/8/8/8/8/8/4K3 w - - 0 1'), 'b7b8q', 'a8b8')
   assert.equal(P.lossOf(S.pos, 'w'), 1, 'превращённая пешка стоит 1')
 })
-test('звезда: потери не открывают её раньше 8-го хода', () => {
-  const S = rounds(timed('pause', 'pause', [...ARMY('w'), ...ARMY('b')]), 1, 3)
-  assert.deepEqual(ready(S), [true, true, false])
-  assert.equal(P.status(S, 'w')[2].wait, 4)
-  no(S, use(2, 'd2d3'), 'четвёртый ход при любых потерях')
+test('звезда: при больших потерях всё равно ждёт 4-го хода', () => {
+  let S = timed('pause', 'pause', [...ARMY('w'), ...ARMY('b')])
+  assert.deepEqual(S.led.open, { w: true, b: true })
+  assert.deepEqual([P.status(S, 'w')[2].ready, P.status(S, 'w')[2].wait], [false, 3])
+  S = rounds(S, 1, 3)
+  assert.deepEqual(ready(S), [true, true, true])
 })
 test('звезда: закрыта вместе с набором на ход после активации', () => {
-  // Ход 8 — «Подготовка», ход 9 — набор закрыт целиком, ход 10 — звезда доступна.
-  let S = go(rounds(timed('pause'), 1, 7), use(0, 'c1', 'd2', W[7]), B[7])
+  // Ход 4 — «Подготовка», ход 5 — набор закрыт целиком, ход 6 — звезда доступна.
+  let S = go(rounds(timed('pause', 'pause', ARMY('w')), 1, 3), use(0, 'c1', 'b2', W[3]), B[3])
   assert.deepEqual(ready(S), [false, false, false])
   assert.equal(P.status(S, 'w')[2].wait, 1)
-  no(S, use(2, W[8]), 'девятый ход')
-  S = go(S, W[8], B[8])
+  no(S, use(2, W[4]), 'пятый ход')
+  S = go(S, W[4], B[4])
   assert.equal(ready(S)[2], true)
-  go(S, use(2, W[9]))
+  go(S, use(2, W[5]))
 })
-test('звезда: второй раз использовать нельзя', () => {
-  let S = rounds(timed('pause'), 1, 7)
-  assert.equal(P.status(S, 'w')[2].spent, false)
-  S = go(S, use(2, W[7]), B[7], W[8], B[8])
-  assert.deepEqual([ready(S)[2], P.status(S, 'w')[2].spent, P.status(S, 'w')[2].why], [false, true, 'Уже использовано'])
-  assert.equal(S.led.ready.w[2], 8, 'звезда не перезаряжается')
-  no(S, use(2, W[9]))
+test('звезда: многоразовая, перезарядка 8 ходов', () => {
+  let S = go(rounds(timed('pause', 'pause', ARMY('w')), 1, 3), use(2, W[3]), B[3])
+  assert.equal(S.led.ready.w[2], 12, 'применена на 4-м ходу — снова на 12-м')
+  assert.deepEqual([ready(S)[2], P.status(S, 'w')[2].why], [false, 'Ждать ходов: 7'])
+  no(S, use(2, W[4]))
+  const shuffle = ['g1f3', 'g8f6', 'f3g1', 'f6g8']
+  for (let n = 5; n <= 11; n++) S = go(S, shuffle[((n - 5) % 2) * 2], shuffle[((n - 5) % 2) * 2 + 1])
+  assert.equal(S.led.played.w, 11)
+  assert.equal(ready(S)[2], true)
+  S = go(S, use(2, W[4]))
+  assert.equal(S.led.ready.w[2], 20)
+  // При открытых умениях звезду можно применять подряд.
   const U = go(game(START, 'pause'), use(2, 'e2e4'), 'a7a6')
-  assert.equal(P.status(U, 'w')[2].spent, true)
-  no(U, use(2, 'd2d4'), 'и при открытых умениях')
+  assert.equal(P.status(U, 'w')[2].ready, true)
+  go(U, use(2, 'd2d4'))
 })
 
 // ---------- Подготовка «до», взятие на проходе, возвраты ----------
@@ -391,10 +401,9 @@ test('Откат: возвращает начало прошлого хода и
   no(S, use(2, 'e4e5'), 'ход из текущей позиции')
   no(game(START, 'charge'), use(2, 'd2d4'), 'прошлого хода нет')
 })
-test('Откат не возвращает звезду', () => {
+test('Откат не возвращает перезарядку звезды', () => {
   const S = go(game(START, 'charge'), 'e2e4', 'e7e5', use(2, 'd2d4'), 'd7d5')
-  assert.equal(P.status(S, 'w')[2].spent, true)
-  no(S, use(2, 'g1f3'))
+  assert.equal(S.led.ready.w[2], 2 + P.STAR_CD, 'применён на 2-м ходу')
 })
 test('Откат не пересекает другую звёздное умение', () => {
   no(go(game(START, 'charge', 'pause'), 'e2e4', use(2, 'a7a6')), use(2, 'd2d4'), 'звезда соперника')
@@ -402,7 +411,7 @@ test('Откат не пересекает другую звёздное уме�
 })
 test('Откат не возмещает сопернику ожидание', () => {
   // Чёрные на 7-м ходу тратят «Двойной темп» (6), белые на 8-м откатывают свой 7-й ход вместе с ответом.
-  let S = rounds(timed('charge', 'pause'), 1, 6)
+  let S = rounds(timed('charge', 'pause', ARMY('w')), 1, 6)
   S = go(S, W[6], use(1, 'g7g6', 'h7h6'))
   assert.deepEqual([S.led.ready.b[1], S.led.lock.b], [13, 8])
   S = go(S, use(2, 'h2h3'))
@@ -422,14 +431,14 @@ test('Откат не возрождает погасшую мину', () => {
 
 // ---------- Вето ----------
 test('Вето: ход соперника отменён вместе со взятием, его очередь пропущена, сразу свой обычный ход', () => {
-  const S = go(timed('zero', 'pause'), 'e2e4', 'd7d5', 'g1f3', 'a7a6', 'a2a3', 'b7b6', 'b2b3', 'h7h6', 'h2h3', 'g7g6', 'g2g3', 'c7c6', 'c2c3', 'd5e4')
+  const S = go(timed('zero', 'pause', ARMY('w')), 'e2e4', 'd7d5', 'g1f3', 'a7a6', 'a2a3', 'b7b6', 'b2b3', 'h7h6', 'h2h3', 'g7g6', 'g2g3', 'c7c6', 'c2c3', 'd5e4')
   assert.equal(P.status(S, 'w')[2].ready, true, 'восьмой ход белых')
   const before = S.led
   const r = full(S, use(2, 'e1', 'f3g5'))
   see(r.S, { e4: 'P', d5: 'p', g5: 'N', f3: null })
   assert.deepEqual([r.S.pos.turn, r.S.led.played], ['b', { w: before.played.w + 1, b: before.played.b }], 'отменённая очередь не возвращается')
-  assert.equal(Object.values(r.S.pos.pc).some(p => p.fate), false, 'взятая пешка вернулась')
-  assert.equal(r.S.led.spent.w, true)
+  assert.equal(Object.values(r.S.pos.pc).some(p => p.fate && p.lost.ply >= 0), false, 'взятая пешка вернулась')
+  assert.equal(r.S.led.ready.w[2], 8 + P.STAR_CD)
 })
 test('Вето отменяет обычную способность соперника без возврата расхода, звезду — нет', () => {
   const M = go(game(START, 'zero', 'pause'), 'e2e4', use(0, 'd7', 'd6', 'd6d5'))
@@ -480,7 +489,7 @@ test('Развилка: пример из задания и сохранение
   assert.equal(P.toAct(S), 'w')
   assert.deepEqual(S.led.played, { w: 1, b: 1 })
   assert.equal(S.line.length, 2, 'в истории ровно две очереди')
-  assert.equal(P.status(S, 'w')[2].spent, true)
+  assert.equal(S.led.ready.w[2], 1 + P.STAR_CD)
   S = goSaved(S, 'e2e4', 'f6e4', 'g1f3')
   see(S, { e4: 'n', f3: 'N', d4: 'P' })
 })
@@ -499,7 +508,7 @@ test('Развилка: одинаковые ходы, шах и пустое п
   no(S, use(2, 'c1g1', 'c1g1'), 'одинаковые ходы')
   no(S, use(2, 'c1c8', 'c1c2'), 'шах')
   no(S, use(2, 'c1g1', 'c1c7'), 'нет общего ответа')
-  assert.equal(P.status(S, 'w')[2].spent, false)
+  assert.equal(S.led.ready.w[2], P.FIRST, 'без расхода')
   assert.equal(S.fork, null)
   const T = go(S, use(2, 'c1g1', 'c1c2'))
   assert.deepEqual(T.fork.replies, ['h8h7'])
@@ -703,7 +712,7 @@ test('Боковая линия: пат на B закрывает её без н
   const { S } = openSide('7k/8/4p3/4P3/8/2N5/8/K5Q1 w - - 0 1', 'pause', 'g1g6')
   assert.equal(S.side, null)
   assert.equal(S.result, null)
-  assert.equal(P.status(S, 'w')[2].spent, true)
+  assert.ok(S.led.ready.w[2] > P.FIRST, 'звезда потрачена')
   assert.deepEqual(P.giftOptions(go(S, 'h8h7')), [])
 })
 test('Боковая линия: умения на A не действуют на B, шах на каждой доске снимается отдельно', () => {

@@ -11,7 +11,8 @@ const { look, edit, legal, some, find, doMove, inCheck, own, lost, uniq, dest, m
 export { chars, kingSq, inCheck, legal } from './kit.js'
 
 export const FIRST = 4 // первые три своих хода без умений
-export const STAR_FROM = 8 // звезда — с восьмого собственного хода
+export const STAR_LOSS = 13 // звезда открывается, когда потери стороны достигают 13 очков, и дальше остаётся открытой
+export const STAR_CD = 8 // перезарядка звезды после каждого применения
 const isSet = x => typeof x === 'string' && Object.hasOwn(SETS, x)
 // Набор стороны ещё не раскрыт сопернику. Обе программы судят об этом одинаково, даже если одна из них набор знает.
 const secret = (S, c) => !S.shown[c] && (!!S.hash[c] || !S.sets[c])
@@ -30,7 +31,14 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
   const n = led.played[c]
   const ctx = {
     base, get q() { return q }, set q(v) { q = v }, c, next: other(c), led, m, hits: pos.hits ?? [], events,
-    kill: (id, cause = 'power', by = null) => { if (q.pc[id] && !q.pc[id].fate && q.pc[id].t !== 'k') { q = edit(q); K.qKill(q, id, cause, by) } },
+    kill: (id, cause = 'power', by = null) => {
+      if (!q.pc[id] || q.pc[id].fate || q.pc[id].t === 'k') return
+      // Удар эффекта не может открыть шах королю только что сходившей стороны: такой удар отменяется.
+      const x = edit(q)
+      K.qKill(x, id, cause, by)
+      if (inCheck(x, c)) { events.push('Удар отменён: открылся бы шах'); return }
+      q = x
+    },
     add: (kind, of, len, extra = {}) => {
       const until = len >= K.FOREVER ? K.FOREVER : of === c ? n + len : led.played[of] + len
       q.fx = [...q.fx, { eid: `${c}${n}${kind}.end${q.fx.length}`, kind, owner: extra.owner ?? c, of, until, ...extra }]
@@ -135,13 +143,16 @@ function blocked(S, c, i) {
   const P = S.sets[c] ? POWERS[S.sets[c]][i] : null
   const free = P?.freeNow && !S.result && !S.fork && !S.needReveal.length && c === S.pos.turn && P.freeNow(S, X)
   const wait = S.unlock || free ? 0 : Math.max(0, led.ready[c][i] - n, led.lock[c] + 1 - n)
-  if (star && led.spent[c] && !free) return { wait: 0, why: 'Уже использовано' }
   if (S.result) return { wait, why: 'Партия завершена' }
   if (wait) return { wait, why: `Ждать ходов: ${wait}` }
   if (S.fork) return { wait, why: 'Сначала завершите развилку' }
   if (S.pos.turn !== c) return { wait, why: 'Сейчас ход соперника' }
   if (S.needReveal.length) return { wait, why: 'Сначала раскрываются наборы' }
   if (!S.sets[c]) return { wait, why: 'Набор ещё не раскрыт' }
+  if (star && !S.unlock && !led.open[c] && !free) {
+    const need = STAR_LOSS - lossOf(S.pos, c)
+    return { wait, why: `Откроется после потери ${STAR_LOSS} очков: осталось ${need}` }
+  }
   if (P.past && S.side) return { wait, why: 'Недоступно, пока открыта вторая доска' }
   if (S.gift && S.gift.by === c && giftable(S).length && !free) return { wait, why: 'Сначала решите перенос с доски B' }
   if (P.calm && inCheck(S.pos, c)) return { wait, why: 'Под шахом недоступно' }
@@ -226,12 +237,16 @@ export function next(S, i, picks = []) {
   return node ? { ...node.view } : null
 }
 
+const starInfo = (S, c) => {
+  const open = !!(S.unlock || S.led.open[c]), loss = lossOf(S.pos, c)
+  return { open, loss, need: open ? 0 : Math.max(0, STAR_LOSS - loss) }
+}
 export function status(S, c) {
   if (c !== 'w' && c !== 'b') return []
   return [0, 1, 2].map(i => {
     let { wait, why } = blocked(S, c, i)
     if (!why && !step(S, i, [])) why = POWERS[S.sets[c]][i].past && !S.line.some(x => x.c === c) ? 'Ещё нет прошлого хода' : 'Нет подходящих целей'
-    return { ready: !why, wait, spent: i === 2 && S.led.spent[c], why }
+    return { ready: !why, wait, why, ...(i === 2 && starInfo(S, c)) }
   })
 }
 
@@ -265,7 +280,7 @@ function keyOf(S) {
     // Скрытый набор входит в ключ только после первого умения: иначе у двух программ ключи разошлись бы.
     const n = led.played[c] + 1, set = S.hash[c] && !led.lock[c] ? null : S.sets[c]
     if (!S.unlock) out.push([...led.ready[c].map(x => Math.max(0, x - n)), Math.max(0, led.lock[c] + 1 - n)].join())
-    out.push(+led.spent[c])
+    out.push(+led.open[c])
     if (set) out.push(STANDS[set].key?.(S, c, X) ?? '')
   }
   for (const x of [S.side, S.gift]) if (x) out.push(x.by + (x.left ?? '') + place(x.pos) + x.pos.turn + x.pos.rights + (x.pos.ep?.sq ?? ''))
@@ -320,10 +335,12 @@ export function newGame({ sets, hash = {}, unlock = false, fen = START_FEN, lost
   })
   const S = {
     pos,
-    led: { played: { w: 0, b: 0 }, ready: { w: [FIRST, FIRST, STAR_FROM], b: [FIRST, FIRST, STAR_FROM] }, lock: { w: 0, b: 0 }, spent: { w: false, b: false }, burned: [] },
+    led: { played: { w: 0, b: 0 }, ready: { w: [FIRST, FIRST, FIRST], b: [FIRST, FIRST, FIRST] }, lock: { w: 0, b: 0 }, open: { w: false, b: false }, burned: [] },
     line: [], sets: { w: sets.w ?? null, b: sets.b ?? null }, hash: { w: hash?.w ?? null, b: hash?.b ?? null }, shown: { w: false, b: false }, needReveal: [],
     unlock: !!unlock, side: null, gift: null, fork: null, key: '', result: null
   }
+  // Потери, заданные до начала, сразу открывают звезду, если их хватает.
+  S.led.open = { w: lossOf(pos, 'w') >= STAR_LOSS, b: lossOf(pos, 'b') >= STAR_LOSS }
   return { ...S, key: keyOf(S) }
 }
 
@@ -398,12 +415,16 @@ function turn(S, raw, act = {}) {
   if (power >= 0 && !raw.free) {
     if (!S.shown[c]) events.unshift(unveiled(S.sets[c]))
     const cd = SETS[S.sets[c]].powers[power].cd
-    if (cd) led.ready = { ...led.ready, [c]: led.ready[c].map((x, i) => (i === power ? n + cd : x)) }
-    else led.spent = { ...led.spent, [c]: true }
+    led.ready = { ...led.ready, [c]: led.ready[c].map((x, i) => (i === power ? n + cd : x)) }
     led.lock = { ...led.lock, [c]: n + 1 }
   } else if (power >= 0 && !S.shown[c]) events.unshift(unveiled(S.sets[c]))
   const { m } = raw
   const end = raw.undo ? pos : endTurn(base, pos, c, led, { m }, events)
+  // Звезда открывается по сумме потерь и остаётся открытой, даже если фигуры потом вернутся.
+  for (const x of ['w', 'b']) if (!led.open[x] && lossOf(end, x) >= STAR_LOSS) {
+    led.open = { ...led.open, [x]: true }
+    events.push(x === 'w' ? 'Звезда белых открыта' : 'Звезда чёрных открыта')
+  }
   if (raw.undo) events.push('Вето: выберите другой обычный ход')
   const line = [...(raw.line ?? S.line), { c, pos: base, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
   return {

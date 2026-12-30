@@ -34,40 +34,44 @@ test('таймеры: с 4-го хода, перерыв на один ход, (
   let S = P.newGame({ sets: { w: 'pause', b: 'repair' } })
   const idle = [['g1f3', 'g8f6'], ['f3g1', 'f6g8'], ['b1c3', 'b8c6'], ['c3b1', 'c6b8']]
   for (let n = 1; n < 4; n++) {
-    assert.deepEqual(P.status(S, 'w').map(x => x.wait), [4 - n, 4 - n, 8 - n])
+    assert.deepEqual(P.status(S, 'w').map(x => x.wait), [4 - n, 4 - n, 4 - n])
     assert.equal(P.next(S, 0, []), null)
     S = go(S, ...idle[n - 1])
   }
   assert.equal(P.status(S, 'w')[0].ready, true)
   // «Подготовка» (4) на ходу 4: готова на 8-м, весь набор закрыт на 5-м.
   S = go(S, { p: 0, k: [s('c3'), s('d3'), 'e2e4'] })
-  assert.deepEqual([S.led.ready.w, S.led.lock.w], [[8, 4, 8], 5])
+  assert.deepEqual([S.led.ready.w, S.led.lock.w], [[8, 4, 4], 5])
   S = go(S, 'c6b8')
-  assert.deepEqual(P.status(S, 'w').map(x => x.wait), [3, 1, 3])
+  assert.deepEqual(P.status(S, 'w').map(x => x.wait), [3, 1, 1])
   assert.equal(P.next(S, 1, []), null)
   S = go(S, 'a2a3', 'a7a6')
   assert.deepEqual(P.status(S, 'w').map(x => x.ready), [false, true, false])
   S = go(S, 'b2b3', 'b7b6')
   assert.deepEqual([P.status(S, 'w')[0].ready, P.status(S, 'w')[0].wait], [false, 1])
   S = go(S, 'h2h3', 'h7h6')
-  assert.deepEqual(P.status(S, 'w').map(x => x.ready), [true, true, true])
+  // Звезда без потерь закрыта.
+  assert.deepEqual(P.status(S, 'w').map(x => x.ready), [true, true, false])
 })
 
-test('звезда: с 8-го собственного хода, один раз за партию, потери не нужны', () => {
-  assert.deepEqual([P.FIRST, P.STAR_FROM, P.STAR_LOSS], [4, 8, undefined])
+test('звезда: открывается по потерям 13 очков, многоразовая с перезарядкой 8', () => {
+  assert.deepEqual([P.FIRST, P.STAR_LOSS, P.STAR_CD], [4, 13, 8])
+  const army = c => [['q', 'd'], ['r', 'a'], ['b', 'c']].map(([t, f]) => ({ c, t, home: s(f + (c === 'w' ? 1 : 8)) }))
   let S = P.newGame({ sets: { w: 'pause', b: 'pause' } })
-  assert.equal(S.led.open, undefined, 'отметки «звезда открыта по потерям» больше нет')
-  const quiet = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'b1c3', 'b8c6', 'c3b1', 'c6b8']
-  for (let n = 1; n < 8; n++) {
-    assert.equal(P.status(S, 'w')[2].wait, 8 - n)
-    S = go(S, quiet[(2 * n - 2) % 8], quiet[(2 * n - 1) % 8])
+  assert.deepEqual(S.led.open, { w: false, b: false })
+  S = P.newGame({ sets: { w: 'pause', b: 'pause' }, lost: army('w') })
+  assert.deepEqual(S.led.open, { w: true, b: false }, '9 + 5 + 3 = 17 очков')
+  const quiet = ['g1f3', 'g8f6', 'f3g1', 'f6g8']
+  for (let n = 1; n < 4; n++) {
+    assert.equal(P.status(S, 'w')[2].wait, 4 - n)
+    S = go(S, quiet[(2 * n - 2) % 4], quiet[(2 * n - 1) % 4])
   }
-  assert.deepEqual(P.status(S, 'w')[2], { ready: true, wait: 0, spent: false, why: null })
+  assert.deepEqual(P.status(S, 'w')[2], { ready: true, wait: 0, why: null, open: true, loss: 17, need: 0 })
+  assert.equal(P.status(S, 'b')[2].open, false)
   S = go(S, { p: 2, k: ['e2e4', 'e4e5'] })
-  assert.deepEqual([S.led.spent.w, S.led.lock.w, S.line.at(-1).star, S.line.at(-1).power], [true, 9, true, 2])
+  assert.deepEqual([S.led.ready.w[2], S.led.lock.w, S.line.at(-1).star, S.line.at(-1).power], [12, 5, true, 2])
   S = go(S, 'a7a6', 'd2d4', 'a6a5')
-  assert.deepEqual(P.status(S, 'w')[2], { ready: false, wait: 0, spent: true, why: 'Уже использовано' })
-  assert.equal(P.next(S, 2, []), null)
+  assert.deepEqual(P.status(S, 'w')[2], { ready: false, wait: 6, why: 'Ждать ходов: 6', open: true, loss: 17, need: 0 })
 })
 
 test('превращённая пешка стоит одно очко', () => {
@@ -152,11 +156,11 @@ test('откат не возвращает расходы и погасшие м
   no(S, { p: 2, k: ['a2a3'] })
   S = go(S, { p: 2, k: ['h2h3'] })
   assert.deepEqual([at(S, 'e4'), at(S, 'd5'), at(S, 'a2'), at(S, 'h3')], ['P', 'p', 'P', 'P'])
-  assert.deepEqual([S.led.played.w, S.led.spent.w, S.pos.fx.length, S.line.length], [3, true, 0, 3])
+  assert.deepEqual([S.led.played.w, S.led.ready.w[2] > 4, S.pos.fx.length, S.line.length], [3, true, 0, 3])
   assert.deepEqual(S.led.burned, before.led.burned)
   S = go(S, 'd5e4')
   assert.equal(at(S, 'e4'), 'p') // мина уже сработала
-  assert.equal(P.status(S, 'w')[2].spent, true)
+  assert.ok(S.led.ready.w[2] > 4, 'звезда на перезарядке')
   no(S, { p: 2, k: ['b2b3'] })
 })
 
@@ -174,7 +178,7 @@ test('развилка из задания', () => {
   assert.equal(P.toAct(F), 'w')
   const { S: T, rec } = P.apply(F, { c: 1 })
   assert.deepEqual(['e2', 'e4', 'd4', 'f6'].map(x => at(T, x)), ['P', null, 'P', 'n'])
-  assert.deepEqual([T.pos.turn, T.line.length, T.led.played, T.led.spent.w, T.fork], ['w', 2, { w: 1, b: 1 }, true, null])
+  assert.deepEqual([T.pos.turn, T.line.length, T.led.played, T.led.ready.w[2] > 4, T.fork], ['w', 2, { w: 1, b: 1 }, true, null])
   assert.ok(T.line.every(x => x.star))
   assert.deepEqual(rec.cells.map(x => x.c), ['w', 'b'])
   no(S, { p: 2, k: ['e2e4', 'e2e4'] })
@@ -338,7 +342,7 @@ test('чужие типы в действии дают null и не портят
   no(S, { p: 0, k, h: 5 })
   assert.equal(P.next(S, 0, '[]'), null)
   assert.equal(P.status(S, 'w')[0].ready, true)
-  assert.deepEqual(go(S, { p: 0, k }).led.ready.w, [8, 4, 8])
+  assert.deepEqual(go(S, { p: 0, k }).led.ready.w, [8, 4, 4])
   assert.deepEqual([P.status(S, 'z'), P.canRestore(S, 'z'), P.legal(S.pos, 'z')], [[], false, []])
 })
 
@@ -362,7 +366,7 @@ test('скрытый набор: известная сторона играет 
   assert.equal(P.status(W, 'w')[1].ready, true)
   const S = go(W, 'e2e4'), hidden = P.status(S, 'b')
   assert.deepEqual(hidden.map(x => [x.ready, x.why]), Array(3).fill([false, 'Набор ещё не раскрыт']))
-  assert.deepEqual([hidden[2].spent, P.next(S, 0, []), P.canRestore(S, 'b'), P.giftOptions(S), P.toAct(S)], [false, null, null, [], 'b'])
+  assert.deepEqual([hidden[2].open, P.next(S, 0, []), P.canRestore(S, 'b'), P.giftOptions(S), P.toAct(S)], [true, null, null, [], 'b'])
   const act = { p: 0, k: [s('b8'), s('d6')] }
   no(S, act)
   no(S, { ...act, reveal: { set: 'gates', s: 'не та' } })
@@ -388,9 +392,9 @@ test('скрытый набор: известная сторона играет 
 
 test('скрытый набор: таймеры и звезда видны и без набора', () => {
   const W = P.newGame({ sets: { w: 'pause', b: null }, hash: hashOf({ w: 'pause', b: 'repair' }), lost: [{ c: 'b', t: 'q', home: 59 }, { c: 'b', t: 'n', home: 57 }] })
-  // Потери на звезду не влияют: она ждёт 8-го хода и у скрытого набора.
-  assert.deepEqual(P.status(W, 'b').map(x => [x.wait, x.why]), [[3, 'Ждать ходов: 3'], [3, 'Ждать ходов: 3'], [7, 'Ждать ходов: 7']])
-  assert.deepEqual(W.led.ready.b, [4, 4, 8])
+  // Таймеры и потери открыты: 12 очков — звезда ещё закрыта и у скрытого набора.
+  assert.deepEqual(P.status(W, 'b').map(x => [x.wait, x.why]), [[3, 'Ждать ходов: 3'], [3, 'Ждать ходов: 3'], [3, 'Ждать ходов: 3']])
+  assert.deepEqual([W.led.ready.b, W.led.open.b, P.status(W, 'b')[2].loss, P.status(W, 'b')[2].need], [[4, 4, 4], false, 12, 1])
 })
 
 test('мат стороне со скрытым набором объявляет её программа', () => {
@@ -637,4 +641,24 @@ test('программы с разным знанием наборов и мин
   }
   assert.ok(seen.mated && seen.reveals && seen.first && seen.hits)
   t.diagnostic(JSON.stringify({ ...seen, ends }))
+})
+
+test('удар эффекта в конце очереди не открывает шах сходившей стороне: удар отменяется', () => {
+  // Белая сеть на e6. Чёрный «Двойник» стирает слона e7 и оставляет на e6 своего слона из потерь.
+  // Сеть убила бы его и открыла линию e1–e8, поэтому удар отменяется.
+  let S = P.newGame({ sets: { w: 'web', b: 'parallel' }, unlock: true, fen: '4k3/4B3/8/8/8/8/8/4QK2 b - - 0 1', lost: [{ c: 'b', t: 'b', home: s('c8') }] })
+  S = { ...S, pos: { ...S.pos, fx: [{ eid: 'test.net', kind: 'web.net', owner: 'w', of: 'b', until: 99, cells: [s('e6')] }] } }
+  const out = P.apply(S, { p: 1, k: [s('e7'), s('e6'), 'y'] })
+  assert.ok(out?.S, 'вариант принят')
+  assert.equal(at(out.S, 'e6'), 'b')
+  assert.ok(out.rec.events.includes('Удар отменён: открылся бы шах'))
+  assert.equal(P.inCheck(out.S.pos, 'b'), false)
+})
+
+test('карточки умений не отсылают к правилам «ниже»: всё нужное — в самом тексте', () => {
+  for (const k of SET_KEYS) for (const p of SETS[k].powers) {
+    assert.doesNotMatch(p.text, /ниже/, `${k}: ${p.name}`)
+    if (p.star) assert.equal(p.cd, 8, `${k}: звезда перезаряжается 8 ходов`)
+  }
+  assert.match(SETS.parallel.powers[2].text, /до двух своих фигур/)
 })

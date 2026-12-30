@@ -92,7 +92,7 @@ test('развилка работает со взятиями', () => {
   let F = go(S, { p: 2, k: ['e4d5', 'e4e5'] })
   F = go(F, { r: 'e8d7' })
   const T = go(F, { c: 0 })
-  assert.deepEqual([at(T, 'd5'), at(T, 'd7'), T.pos.turn, T.led.spent.w], ['P', 'k', 'w', true])
+  assert.deepEqual([at(T, 'd5'), at(T, 'd7'), T.pos.turn, T.led.ready.w[2] > 4], ['P', 'k', 'w', true])
 })
 
 test('вырезанный миг и стирание: все выборы ведут к завершению', () => {

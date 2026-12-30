@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import * as P from '../src/core/powers.js'
 import { parseSq as q } from '../src/core/chess.js'
 import { SETS } from '../src/core/sets.js'
-import { plan, sceneTime, timeline, isPower, DUR, MAX_SCENE } from '../src/ui/vfx-plan.js'
+import { plan, sceneTime, timeline, isPower, DUR, MAX_SCENE, DEATH } from '../src/ui/vfx-plan.js'
+import { STYLE_NAMES } from '../src/ui/scenes/deaths.js'
 import { maskFor } from '../src/core/bot.js'
 import { sha256 } from '../src/core/sha256.js'
 import * as Chess from '../src/core/chess.js'
@@ -56,7 +57,8 @@ test('общая сцена: сдвиги, возвращения и сняти�
   assert.deepEqual([a.move.from, a.move.to], [q('f3'), q('e5')], 'обычный ход после умения показан')
   assert.deepEqual(a.squares.sort(), [q('c3'), q('b5')].sort())
   const [k] = of('shift0')
-  assert.deepEqual(k.smash, [[k.delta.gone[0].id]], 'стирание — град ударов')
+  assert.deepEqual(k.smash, [[k.delta.gone[0].id]], 'стирание снимает фигуру умением')
+  assert.equal(k.death, 'erase', 'стирание — срез пустотой, а не град ударов')
   assert.equal(k.move, undefined)
   const [r] = of('repair1')
   assert.deepEqual(r.delta.back.map(m => m.sq), [q('b1')])
@@ -268,7 +270,8 @@ test('sceneTime: классика и пустые данные дают 0 без
   for (const x of CASES) if (build(x).rec.act.p !== undefined) assert.ok(of2(x.key) > 0, x.key)
   assert.equal(sceneTime({ ...data('pause1-foe'), viewer: 'w' }), of2('pause1-foe'), 'сторона зрителя не влияет')
   assert.equal(of2('charge0'), of2('charge0-foe'), 'своя и чужая мина — одна длительность')
-  assert.ok(of2('shift0') >= of2('speed1') + DUR.loud.smash, 'снятие умением добавляет град')
+  assert.ok(of2('shift0') >= of2('speed1') + DUR.loud.kill, 'снятие умением добавляет постановку гибели')
+  assert.ok(of2('pause1') >= of2('speed1') + DUR.loud.smash, 'град ударов — у остановки времени')
   // Одно и то же умение у разных наборов идёт по общей длительности.
   for (const k of keys) assert.equal(DUR.loud[k + '0'], DUR.loud.pause0, k)
   for (const x of CASES) assert.ok(sceneTime(build(x)) <= MAX_SCENE, x.key)
@@ -293,4 +296,38 @@ test('самая длинная очередь урезается до 8 с: п�
   }
   // Короткая очередь не трогается.
   assert.deepEqual(timeline([{ id: 'shift0', smash: [[1]] }]).items[0].gaps, [DUR.loud.smash])
+})
+
+test('гибель по смыслу умения: стиль у каждого умения, град только у остановки времени', () => {
+  for (const k of keys) for (const i of [0, 1, 2]) {
+    const id = k + i
+    if (['charge2', 'foresight2', 'parallel2'].includes(id)) continue
+    assert.ok(DEATH[id] === 'hit' || STYLE_NAMES.includes(DEATH[id]), id + ': ' + DEATH[id])
+  }
+  assert.deepEqual(Object.keys(DEATH).filter(id => DEATH[id] === 'hit'), ['pause0', 'pause1', 'pause2'])
+  assert.equal(of('pause2')[0].death, undefined, 'остановка времени — град ударов')
+  for (const [key, style] of [['shift0', 'erase'], ['repel0', 'crash'], ['gravity1', 'crush'], ['flame0', 'burn'], ['thread0', 'strangle'], ['pack0', 'bite'], ['blade0', 'slice'], ['charge1', 'blast'], ['gates2', 'sink'], ['bubble2', 'bubble'], ['void2', 'vortex'], ['calamity2', 'bolt'], ['haze1', 'dissolve'], ['script1', 'cross'], ['bloom1', 'fade']]) {
+    const [p] = of(key)
+    assert.equal(p.death, style, key)
+    assert.deepEqual(p.doom.map(x => x.id).sort(), [...p.kill].sort(), key + ': у каждой жертвы своя запись')
+  }
+  // Двойник: копия врага на выбранной клетке, своя пешка встаёт на её место.
+  const [dbl] = of('parallel1')
+  assert.deepEqual([dbl.death, dbl.doom[0].twin, dbl.delta.back[0].sq], ['double', q('c5'), q('c5')])
+  // Толчок: враг e4 летит от слона e3 вверх по вертикали, одна свободная клетка, удар о слона e6.
+  const [push] = of('repel0'), e6 = build(CASES.find(x => x.key === 'repel0')).before.pos.at[q('e6')]
+  assert.deepEqual(push.doom[0], { id: push.kill[0], style: 'crash', from: q('e3'), dir: [0, 1], run: 1, stop: e6 })
+  // Инверсия: удары о фигуры вплотную и о край доски.
+  const inv = of('repel2')[0].doom
+  assert.ok(inv.some(x => x.stop === 'edge' && x.run === 1) && inv.some(x => typeof x.stop === 'number' && x.run === 0))
+  // Коллапс: центр раздавлен, притянутые разбиваются о него.
+  const col = of('magnet2')[0].doom
+  assert.deepEqual(col.map(x => x.style).sort(), ['crash', 'crash', 'crush'])
+  // После хода: гибель от споры — растворение.
+  assert.equal(of('aftermath-spore').find(x => x.id === 'aftermath').gone[0].death, 'dissolve')
+  // Глазами обеих сторон план гибели один и тот же.
+  for (const key of ['repel2', 'magnet2', 'charge1']) assert.deepEqual(of(key, 'w')[0].doom, of(key, 'b')[0].doom, key)
+  // Гибель короче града: вставка kill вместо smash.
+  assert.deepEqual(timeline([{ id: 'shift0', smash: [[1]], death: 'erase' }]).items[0].gaps, [DUR.loud.kill])
+  assert.deepEqual(timeline([{ id: 'shift0', smash: [[1]], death: 'erase' }], 'full').items[0].gaps, [DUR.full.kill])
 })

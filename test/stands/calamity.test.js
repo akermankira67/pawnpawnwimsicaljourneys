@@ -75,7 +75,7 @@ test('расплата: до трёх врагов, бравших фигуры 
   assert.deepEqual(P.next(S, 2, []).opt.map(o => o.v), ['1', '2'])
   assert.deepEqual(squares(S, 2, ['1']), ['a2', 'e4'])
   const T = go(S, { p: 2, k: ['2', s('e4'), s('a2'), 'g2g3'] })
-  assert.deepEqual([at(T, 'e4'), at(T, 'a2'), at(T, 'c6'), at(T, 'g3'), T.led.spent.w], [null, null, 'b', 'P', true])
+  assert.deepEqual([at(T, 'e4'), at(T, 'a2'), at(T, 'c6'), at(T, 'g3'), T.led.ready.w[2] > 4], [null, null, 'b', 'P', true])
   assert.deepEqual(dead(T, 'b', 'r').map(p => p.lost.cause), ['power'])
   const U = go(S, { p: 2, k: ['1', s('a2'), 'e1d2'] })
   no(S, { p: 2, k: ['1', s('e4'), s('a2'), 'g2g3'] })

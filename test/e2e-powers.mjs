@@ -134,8 +134,8 @@ async function net() {
   await btn(a, 'Вернуть ход').click(); await btn(b, 'Согласиться').click()
   n = 0; await count(a, 0); await count(b, 0)
   await go('e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
-  // звезда закрыта до 8-го хода
-  assert.match(await power(a, 'Откат').innerText(), /через 4 хода/)
+  // звезда закрыта, пока потери меньше 13 очков
+  assert.match(await power(a, 'Откат').innerText(), /0 из 13/)
   assert.equal(await power(a, 'Откат').getAttribute('aria-disabled'), 'true')
   await power(a, 'Мина').click()
   await a.getByText('Выберите свою пешку').waitFor()

@@ -15,6 +15,8 @@ import { sha256 } from '../core/sha256.js'
 
 const MID = 'r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
 const MIDB = MID.replace(' w ', ' b ')
+// Толчок: белый слон e3, рядом чёрный конь e4, за ним через клетку чёрный слон e6.
+const CRASH = 'r2q1rk1/pp2bppp/2n1b3/3p4/3Pn3/2N1BN2/PP2BPPP/R2Q1RK1 w - - 0 1'
 const K = list => list.map(x => (typeof x === 'string' && /^[a-h][1-8]$/.test(x) ? q(x) : x))
 const W = (t, home) => ({ c: 'w', t, home })
 // Случай: имя, наборы, позиция, что сыграно до, показываемое действие, глазами кого.
@@ -175,6 +177,24 @@ export const CASES = [
   c('end-mine', 'Мина истекла, вид владельца', 'charge', 'gravity', [], null, { make: fakeMove('charge', 'gravity', pos => [{ ...mineOn(pos, 'd4'), until: 1 }], { m: 'a7a6' }, { fen: MIDB }) }),
   c('end-cells', 'Метка на клетках снята', 'flame', 'gravity', [], null, { make: fakeMove('flame', 'gravity', () => [fx('lab.wall', 'w', 'b', 1, { cells: K(['c4', 'd4']) })], { m: 'a7a6' }, { fen: MIDB }) }),
   c('end-pid', 'Метка на фигуре снята', 'gravity', 'pause', [], null, { make: fakeMove('gravity', 'pause', pos => [fx('lab.mark', 'w', 'b', 1, { pid: idAt(pos, 'd8') })], { m: 'a7a6' }, { fen: MIDB }) }),
+  // Гибель по смыслу умения (таблица DEATH в vfx-plan.js, постановки в scenes/deaths.js).
+  c('repel0', 'Гибель: толчок — враг врезается в фигуру и раскалывается', 'repel', 'gravity', [], null, { fen: CRASH, make: fakePower('repel', 0, ['e3', 'e4'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'e4'), 'power', idAt(pos, 'e3')), { fen: CRASH }) }),
+  c('repel2', 'Гибель: инверсия — удары о фигуры и о край доски', 'repel', 'gravity', [], null, { make: fakePower('repel', 2, ['e4'], (qq, pos) => { for (const s of ['d5', 'c6', 'e6', 'e7']) Kit.qKill(qq, idAt(pos, s)) }) }),
+  c('magnet2', 'Гибель: коллапс — притянутые разбиваются о центр, центр раздавлен', 'magnet', 'gravity', [], null, { make: fakePower('magnet', 2, ['e6', 'c6', 'f7'], (qq, pos) => { for (const s of ['e6', 'c6', 'f7']) Kit.qKill(qq, idAt(pos, s)) }) }),
+  c('gravity1', 'Гибель: якорь — раздавлен сверху', 'gravity', 'pause', [], null, { make: fakePower('gravity', 1, ['d5'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'd5')), { foe: 'pause' }) }),
+  c('flame0', 'Гибель: искра — сгорает', 'flame', 'gravity', [], null, { make: fakePower('flame', 0, ['e3', 'e6'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'e6'))) }),
+  c('thread0', 'Гибель: буксир душит соседнего врага', 'thread', 'gravity', [], null, { make: fakePower('thread', 0, ['d4', 'd5'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'd5'))) }),
+  c('pack0', 'Гибель: коготь — укус пешки', 'pack', 'gravity', [], null, { make: fakePower('pack', 0, ['d4', 'd5'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5'), 'capture', idAt(pos, 'd4')); Kit.qMove(qq, idAt(pos, 'd4'), q('d5')) }) }),
+  c('blade0', 'Гибель: выпад — разрез', 'blade', 'gravity', [], null, { make: fakePower('blade', 0, ['c3', 'd5'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5'), 'capture', idAt(pos, 'c3')); Kit.qMove(qq, idAt(pos, 'c3'), q('d5')) }) }),
+  c('charge1', 'Гибель: подрыв — взрыв пешки и соседа', 'charge', 'gravity', [], null, { make: fakePower('charge', 1, ['d4', 'd5'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5')); Kit.qKill(qq, idAt(pos, 'd4'), 'sacrifice') }) }),
+  c('script1', 'Гибель: вычеркнуть', 'script', 'gravity', [], null, { make: fakePower('script', 1, ['d4', 'd5'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'd5'))) }),
+  c('bubble2', 'Гибель: сквозной удар — пузыри', 'bubble', 'gravity', [], null, { make: fakePower('bubble', 2, ['d1', 'd5', 'd8'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5')); Kit.qKill(qq, idAt(pos, 'd8')) }) }),
+  c('void2', 'Гибель: поглощение — воронка', 'void', 'gravity', [], null, { make: fakePower('void', 2, ['c3', 'd5', 'e6'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5'), 'power', idAt(pos, 'c3'), 'erased'); Kit.qKill(qq, idAt(pos, 'e6'), 'power', idAt(pos, 'c3'), 'erased'); Kit.qMove(qq, idAt(pos, 'c3'), q('e6')) }) }),
+  c('calamity2', 'Гибель: расплата — молнии', 'calamity', 'gravity', [], null, { make: fakePower('calamity', 2, ['c6', 'f6'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'c6')); Kit.qKill(qq, idAt(pos, 'f6')) }) }),
+  c('haze1', 'Гибель: облако — растворение', 'haze', 'gravity', [], null, { make: fakePower('haze', 1, ['e6', 'f6'], (qq, pos) => Kit.qKill(qq, idAt(pos, 'f6'))) }),
+  c('bloom1', 'Гибель: прививка — пешка угасает, на её месте конь', 'bloom', 'gravity', [], null, { lost: [W('n', 'b1')], make: fakePower('bloom', 1, ['a2', 'b1'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'a2'), 'sacrifice'); Kit.qRevive(qq, lostId(pos), q('a2')) }, { lost: [W('n', 'b1')] }) }),
+  c('parallel1', 'Гибель: двойник — копия врага из соседнего мира, взаимное исчезновение, на месте двойника своя пешка', 'parallel', 'gravity', [], null, { lost: [W('p', 'c2')], make: fakePower('parallel', 1, ['d5', 'c5', 'y'], (qq, pos) => { Kit.qKill(qq, idAt(pos, 'd5')); Kit.qRevive(qq, lostId(pos), q('c5')) }, { lost: [W('p', 'c2')] }) }),
+  c('aftermath-spore', 'Гибель после хода: спора сработала', 'haze', 'gravity', [], null, { viewer: 'b', make: fakeMove('haze', 'gravity', pos => [fx('haze.spore', 'w', 'b', 1, { pid: idAt(pos, 'd5'), sq: q('d5') })], { m: 'a7a6' }, { fen: MIDB }) }),
   c('end-gates', 'Ворота закрылись', 'gates', 'gravity', [], null, { make: fakeMove('gates', 'gravity', () => [fx('gates', 'w', 'w', 1, { a: q('b5'), b: q('g4') })], { m: 'a2a3' }) })
 ]
 

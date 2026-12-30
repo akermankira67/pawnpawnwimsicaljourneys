@@ -6,7 +6,7 @@ import { SETS } from '../core/sets.js'
 // Куда игрок нажимает, чтобы сделать ход: проход через ворота показываем по выходу.
 export const dest = m => m.exit ?? m.to
 // Звезда открывается с восьмого собственного хода (в пробной партии без ожидания сразу).
-export const starOpen = (S, c) => !!S.unlock || S.led.played[c] + 1 >= P.STAR_FROM
+export const starOpen = (S, c) => !!S.unlock || !!S.led.open?.[c]
 export const starsOf = S => ({ w: starOpen(S, 'w'), b: starOpen(S, 'b') })
 
 // Скрытая мина соперника не должна проступать в предварительном показе за одним экраном.

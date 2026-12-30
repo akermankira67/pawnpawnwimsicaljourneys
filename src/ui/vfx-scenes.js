@@ -5,6 +5,7 @@ import { EXTRA } from '../core/extra.js'
 import { h } from './dom.js'
 import { pieceSvg } from './pieces.js'
 import { barrage, setOf } from './vfx-loud.js'
+import { doom } from './scenes/deaths.js'
 
 const NS = 'http://www.w3.org/2000/svg'
 const n1 = v => Math.round(v * 10) / 10
@@ -392,10 +393,18 @@ export class Stage {
     const g = this.group(ids[0])
     if (g < 0) return false
     this.used.push(g)
-    const len = this.lens[g]
-    if (!len) return false
+    const len = this.lens[g], death = this.item?.death
+    if (!len && !death) return false
     this.smashed.push(...ids)
-    barrage(this, ids.map(id => this.men.get(id)).filter(Boolean), this.T.gap(at, len), len, { by, wave, mode: this.T.mode, set: setOf(this.item) })
+    const men = ids.map(id => this.men.get(id)).filter(Boolean), set = setOf(this.item)
+    // Гибель по смыслу умения (p.death, scenes/deaths.js). Вставку, вырезанную ради предела очереди, играем коротко
+    // поверх хвоста сцены: фигура всё равно уходит своей постановкой.
+    if (death) {
+      const info = this.item.doom ?? []
+      doom(this, men.map(man => ({ style: death, ...info.find(x => x.id === man.id), man })), len ? this.T.gap(at, len) : this.T.map(at), len || 420, { mode: this.T.mode, set })
+      return true
+    }
+    barrage(this, men, this.T.gap(at, len), len, { by, wave, mode: this.T.mode, set })
     return true
   }
   group(id) { return (this.item?.smash ?? []).findIndex((g, i) => g.includes(id) && !this.used.includes(i)) }

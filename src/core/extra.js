@@ -1,5 +1,5 @@
 // Описание карточек и идентификаторы правил. Геометрия знаков используется также в сценах.
-const power = (name, kind, cd, text) => ({ name, kind, cd, text, star: cd === null })
+const power = (name, kind, cd, text) => ({ name, kind, cd: cd ?? 8, text, star: cd === null })
 const set = (name, about, color, glyph, ...powers) => ({ name, about, color, glyph, powers })
 export const EXTRA = {
   precision: set('Star Platinum', 'Точные удары вблизи', '#BF85FF', 'M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z',

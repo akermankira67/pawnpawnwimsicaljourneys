@@ -3,7 +3,7 @@
 //   setBadge(key | null, { onClick? })           метка набора у игрока; null — закрытая карточка «Набор скрыт». У элемента есть:
 //       .key; .card — карточка внутри; .reveal(key, { calm? }) → Promise — раскрыть с переворотом 350 мс, calm — сменой кадра
 //       Сам элемент (обёртка) при раскрытии не меняется: на нём эффекты играют щелчок. Хранить его между перерисовками, а не создавать заново
-//   powerBar({ set, status, active, disabled, onStart(i) })   status[i] = { ready, wait, spent, why }
+//   powerBar({ set, status, active, disabled, onStart(i) })   status[i] = { ready, wait, why } (+ у звезды open, loss, need)
 //   draftBar({ title, step, say, options:[{v,label}], onOption(v), onEnd, endLabel?, onBack, onCancel, onConfirm, note })   null — кнопки нет
 //   effectsList([{ kind, text } | { kind, title, at, count }])   at: null — «клетка скрыта»; пустой список → пустой скрытый элемент
 //   ribbon([{ chars, flipped, last, caption, marked, onClick? }])
@@ -17,7 +17,7 @@ import { setIcon, powerIcon, effectIcon, hiddenIcon } from './power-icons.js'
 import { mini } from './mini.js'
 
 export const KIND = { before: 'до хода', instead: 'вместо хода', move: 'особый ход', reply: 'в начале хода' }
-export const STAR = 'один раз за партию, с 8-го хода'
+export const STAR = 'после потери фигур на 13 очков, затем снова через 8 ходов'
 export const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? few : many)
 const turns = n => plural(n, 'ход', 'хода', 'ходов')
 const pic = (html, cls = '') => h('span', { class: 'pw-ic ' + cls, html })
@@ -85,10 +85,9 @@ export function setBadge(key, { onClick = null } = {}) {
 // Состояние одного умения: короткая подпись для кнопки и полная для подсказки.
 function stateOf(p, s) {
   if (!s) return { k: 'off', short: '', long: '' }
-  if (s.spent) return { k: 'spent', short: 'использовано', long: 'Уже использовано в этой партии.', ic: CROSS }
-  if (s.ready) return p.star ? { k: 'open', short: 'открыто', long: 'Открыто: можно применить один раз.', ic: CHECK } : { k: 'ready', short: 'готово', long: 'Готово.', ic: CHECK }
-  // Звезда ждёт 8-го собственного хода: до него — замок с числом оставшихся ходов.
-  if (p.star && s.wait > 0) return { k: 'shut', short: `через ${turns(s.wait)}`, long: `Звезда откроется на 8-м ходу, через ${turns(s.wait)}.`, ic: LOCK }
+  if (s.ready) return p.star ? { k: 'open', short: 'открыто', long: 'Открыто: после применения снова через 8 ходов.', ic: CHECK } : { k: 'ready', short: 'готово', long: 'Готово.', ic: CHECK }
+  // Звезда закрыта, пока потери не достигли 13 очков: замок с потерянным материалом.
+  if (p.star && s.open === false) return { k: 'shut', short: `${s.loss} из 13`, long: `Звезда откроется после потери фигур на 13 очков: потеряно ${s.loss}.`, ic: LOCK }
   if (s.wait > 0) return { k: 'wait', short: `ждать ${turns(s.wait)}`, long: `Будет доступно через ${turns(s.wait)}.`, ic: CLOCK }
   return { k: 'no', short: s.why ?? 'недоступно', long: (s.why ?? 'Сейчас недоступно').replace(/\.?$/, '.'), ic: CROSS }
 }

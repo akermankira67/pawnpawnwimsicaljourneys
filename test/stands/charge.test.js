@@ -105,7 +105,7 @@ test('откат: возврат погибших и другой обычный
   no(S, { p: 2, k: ['f3e5'] })
   const T = go(S, { p: 2, k: ['f3g5'] })
   assert.deepEqual(['f3', 'g5', 'd6', 'e5'].map(x => at(T, x)), [null, 'N', 'p', null])
-  assert.deepEqual([T.pos.turn, T.led.played.w, T.led.spent.w, T.line.length], ['b', 2, true, 1])
+  assert.deepEqual([T.pos.turn, T.led.played.w, T.led.ready.w[2] > 4, T.line.length], ['b', 2, true, 1])
   assert.equal(Object.values(T.pos.pc).some(p => p.fate), false)
   // Откат чёрных (звезда) закрывает белым путь назад через неё.
   const U = go(game('charge', 'charge', '4k3/8/3p4/8/8/5N2/P7/4K3 w - - 0 1'), 'a2a3', 'e8d8', 'f3e5', { p: 2, k: ['e8e7'] })

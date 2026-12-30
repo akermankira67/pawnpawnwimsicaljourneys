@@ -78,7 +78,7 @@ export default {
   powers: [mine, detonate, rewind],
   // Откат возвращает фигуры, погибшие после начала своего прошлого хода (обеих сторон).
   restore: (S, c, both, X) => {
-    if (S.led.spent[c] || S.side) return false
+    if ((!S.unlock && !S.led.open[c]) || S.side) return false
     const n = S.led.played[c] + 1
     if (!S.unlock && (n < S.led.ready[c][2] || n <= S.led.lock[c])) return false
     const i = X.rewind(S, c)

@@ -2,6 +2,7 @@
 // Клетки 0..63, фигуры { id, ch, sq }. Клетка мины попадает в план только её владельцу.
 import { giftOptions, inCheck } from '../core/powers.js'
 import { fileOf, rankOf, sq, parseSq, other } from '../core/chess.js'
+import { offset, wall } from '../core/kit.js'
 import { SETS } from '../core/sets.js'
 import { DURS } from './scenes/index.js'
 
@@ -134,7 +135,104 @@ function power(S, after, act, c, viewer) {
   ])].filter(s => s >= 0 && s < 64)
   // Снятые умением с доски (укрытые не в счёт): по ним идёт град ударов.
   const kill = delta.gone.filter(m => ['captured', 'erased'].includes(after.pos.pc[m.id].fate)).map(m => m.id)
-  return { scene: { ...head, squares, ...(kill.length && { kill }) }, move, hit }
+  const scene = { ...head, squares, ...(kill.length && { kill }) }
+  // Гибель по смыслу умения: у всех, кроме «hit», вместо града ударов — своя постановка (scenes/deaths.js).
+  const death = DEATH[id]
+  if (kill.length && death && death !== 'hit') {
+    scene.death = death
+    scene.doom = delta.gone.filter(m => kill.includes(m.id)).map(m => doomOf(S.pos, id, death, k, c, delta, m))
+  }
+  return { scene, move, hit }
+}
+
+// ---------- как гибнут фигуры ----------
+// Таблица «умение → стиль гибели». Только по открытым данным (позиция до хода и выборы act.k), без случайности:
+// у обоих зрителей одна и та же постановка и одна длительность. Стиль записан у всех 78 умений общей сцены: у тех,
+// что фигур не снимают, — про запас, по смыслу набора. Стили рисует scenes/deaths.js:
+//   hit      — град ударов (vfx-loud.js barrage): удары, пока время стоит;
+//   crash    — фигура отлетает по лучу, врезается в фигуру, стену или край доски и раскалывается;
+//   crush    — сплющивание сверху вниз с трещинами по полу;     blast  — вспышка и разлёт осколков от центра;
+//   erase    — срез пустотой без ударов, место затягивается;    vortex — втягивание в воронку с вращением;
+//   burn     — языки пламени, обугливание и пепел;              dissolve — пятна вируса, фигура оплывает лужей;
+//   strangle — нити обвивают и сдавливают, фигура лопается;     slice  — один разрез, половины съезжают и падают;
+//   bite     — челюсти смыкаются, фигура рвётся на куски;       strike — один тяжёлый удар, фигура отлетает и бьётся;
+//   cross    — вычёркивание тушью крест-накрест, фигура расплывается кляксой;
+//   bolt     — молния сверху, фигура чернеет и осыпается;       fade   — тихое угасание (жертва, обмен, отмена);
+//   sink     — доска расстёгивается под фигурой, она проваливается;   bubble — пузырь накрывает фигуру и лопается;
+//   double   — рядом проявляется копия жертвы из соседнего мира, они касаются и взаимно исчезают.
+// pause0–2 hit · repair0 strike, repair2 crush · charge1 blast (Мина — взрыв boom, Откат — своя сцена charge2) ·
+// shift0, shift2 erase · foresight0 erase · gates0 strike, gates2 sink · gravity0–2 crush · parallel1 double ·
+// precision0 strike, precision1–2 slice · blade0–2 slice · flame0–2 burn · web1 strike, web2 strangle ·
+// void1–2 vortex · script1–2 cross · bloom1 fade · haze0–1 dissolve, haze2 blast (+ dissolve у вторичных целей) ·
+// zero2 fade · thread0–1 strangle · disc1 fade, disc2 fade · repel0–2 crash · speed0–2 strike · spin0 strike,
+// spin1 vortex, spin2 erase · shelter0 fade, shelter2 fade · pack0–2 bite · bubble0–1 strike, bubble2 bubble ·
+// calamity2 bolt (calamity0–1 — после хода, сцена aftermath) · magnet0–1 crush, magnet2 crash (+ crush центра).
+// Остальные умения фигуры не снимают. Гибель от меток после хода (aftermath) — по набору метки, см. AFTER.
+export const DEATH = {
+  pause0: 'hit', pause1: 'hit', pause2: 'hit',
+  repair0: 'strike', repair1: 'strike', repair2: 'crush',
+  charge0: 'blast', charge1: 'blast',
+  shift0: 'erase', shift1: 'erase', shift2: 'erase',
+  foresight0: 'erase', foresight1: 'erase',
+  gates0: 'strike', gates1: 'sink', gates2: 'sink',
+  gravity0: 'crush', gravity1: 'crush', gravity2: 'crush',
+  parallel0: 'fade', parallel1: 'double',
+  precision0: 'strike', precision1: 'slice', precision2: 'slice',
+  blade0: 'slice', blade1: 'slice', blade2: 'slice',
+  flame0: 'burn', flame1: 'burn', flame2: 'burn',
+  web0: 'strangle', web1: 'strike', web2: 'strangle',
+  void0: 'vortex', void1: 'vortex', void2: 'vortex',
+  script0: 'cross', script1: 'cross', script2: 'cross',
+  bloom0: 'fade', bloom1: 'fade', bloom2: 'fade',
+  haze0: 'dissolve', haze1: 'dissolve', haze2: 'blast',
+  zero0: 'fade', zero1: 'fade', zero2: 'fade',
+  thread0: 'strangle', thread1: 'strangle', thread2: 'strangle',
+  disc0: 'fade', disc1: 'fade', disc2: 'fade',
+  repel0: 'crash', repel1: 'crash', repel2: 'crash',
+  speed0: 'strike', speed1: 'strike', speed2: 'strike',
+  spin0: 'strike', spin1: 'vortex', spin2: 'erase',
+  shelter0: 'fade', shelter1: 'fade', shelter2: 'fade',
+  pack0: 'bite', pack1: 'bite', pack2: 'bite',
+  bubble0: 'strike', bubble1: 'strike', bubble2: 'bubble',
+  calamity0: 'bolt', calamity1: 'bolt', calamity2: 'bolt',
+  magnet0: 'crush', magnet1: 'crush', magnet2: 'crash'
+}
+// Гибель от метки после хода: по набору метки на жертве, на её убийце или на её клетке.
+const AFTER = { haze: 'dissolve', calamity: 'bolt', web: 'strangle', thread: 'strangle', flame: 'burn', wall: 'burn', foresight: 'erase', gravity: 'crush', script: 'cross', void: 'vortex', magnet: 'crush', repel: 'crash' }
+const sign = v => Math.sign(v)
+// Одна жертва: стиль, откуда пришёл удар (from — клетка источника) и для crash — полёт: направление dir [по вертикалям,
+// по горизонталям], run — сколько свободных клеток пролетела, stop — во что врезалась ('edge', 'wall' или id фигуры).
+function doomOf(B, key, death, k, c, delta, m) {
+  const out = { id: m.id, style: death }, k0 = Number.isInteger(k[0]) ? k[0] : null
+  // Источник удара: своя фигура, пришедшая на клетку жертвы, иначе первая выбранная клетка.
+  const mover = delta.moved.find(x => B.pc[x.id]?.c === c && x.to === m.sq) ?? delta.moved.find(x => B.pc[x.id]?.c === c)
+  const from = mover && death !== 'crash' && death !== 'blast' ? mover.from : k0
+  if (from !== null && from !== m.sq) out.from = from
+  // Двойник: копия жертвы встаёт на выбранную пустую клетку k[1].
+  if (death === 'double') { delete out.from; if (Number.isInteger(k[1])) out.twin = k[1] }
+  if (key === 'haze2' && k0 !== null && k0 !== m.sq && Math.max(Math.abs(fileOf(k0) - fileOf(m.sq)), Math.abs(rankOf(k0) - rankOf(m.sq))) > 1) out.style = 'dissolve'
+  if (death === 'crash' && k0 !== null) {
+    if (key === 'magnet2' && k0 === m.sq) { out.style = 'crush'; return out }
+    // Толчок — от источника, притяжение — к центру.
+    const to = key === 'magnet2', a = to ? m.sq : k0, b = to ? k0 : m.sq
+    const dir = [sign(fileOf(b) - fileOf(a)), sign(rankOf(b) - rankOf(a))], N = key === 'repel2' ? 3 : to ? 8 : 2
+    let run = 0, stop = 'edge'
+    for (let i = 1; i <= N; i++) {
+      const t = offset(m.sq, dir[0] * i, dir[1] * i)
+      if (t < 0) break
+      if (wall(B, t)) { stop = 'wall'; break }
+      if (B.at[t]) { stop = B.at[t]; break }
+      run = i
+    }
+    Object.assign(out, { dir, run, stop })
+  }
+  return out
+}
+// Стиль гибели от метки после хода (aftermath).
+function afterOf(B, A, m) {
+  const by = A.pc[m.id]?.lost?.by, mine = f => f.pid === m.id || (by && f.pid === by) || f.cells?.includes(m.sq) || f.sq === m.sq
+  const f = B.fx.find(x => mine(x) && AFTER[String(x.kind).split('.')[0]]) ?? B.fx.find(x => AFTER[String(x.kind).split('.')[0]] && x.owner !== B.pc[m.id]?.c)
+  return f ? AFTER[String(f.kind).split('.')[0]] : 'fade'
 }
 
 export function plan({ before: S, after, rec, viewer }) {
@@ -239,7 +337,7 @@ function story({ S, after, viewer, act, c, list, set }) {
       const p = after.pos.pc[m.id]
       return p.fate && p.fate !== 'hidden' && p.lost?.cause !== 'capture' && !(act.x === 1 && hit && m.id === hit.id)
     })
-    if (back.length || gone.length) list.push({ id: 'aftermath', c, back, gone })
+    if (back.length || gone.length) list.push({ id: 'aftermath', c, back, gone: gone.map(m => ({ ...m, death: afterOf(S.pos, after.pos, m) })) })
   }
   // Обычный ход виден сам по себе, если показывать больше нечего.
   if (move && list.length && act.m !== undefined && !list.some(x => x.move)) list[0].move = move
@@ -265,9 +363,10 @@ function smashOf(p) {
 // После выпуска изменение требует поднять PROTOCOL: любое число loud здесь или в dur модулей и правила timeline ниже.
 // intro — замах до сцены умения (introStar — у звёздного), k — во сколько раз медленнее идёт сама постановка,
 // smash/smash2 — град ударов (первый в очереди и каждый следующий). Длина сцены — полная, вместе с хвостом.
+// kill/kill2 — гибель по смыслу умения (p.death, scenes/deaths.js) вместо града: короче, без ударов.
 const BEAT = {
-  loud: { intro: 600, introStar: 900, k: 1.6, smash: 2000, smash2: 500 },
-  full: { intro: 250, introStar: 400, k: 1.15, smash: 1000, smash2: 400 }
+  loud: { intro: 600, introStar: 900, k: 1.6, smash: 2000, smash2: 500, kill: 1100, kill2: 500 },
+  full: { intro: 250, introStar: 400, k: 1.15, smash: 1000, smash2: 400, kill: 650, kill2: 350 }
 }
 export const DUR = { loud: { ...DURS.loud, ...BEAT.loud }, full: { ...DURS.full, ...BEAT.full } }
 export const MAX_SCENE = 8000
@@ -280,7 +379,7 @@ export const introOf = (p, mode) => (isPower(p) ? DUR[mode][p.id.endsWith('2') ?
 export function timeline(list, mode = 'loud') {
   const D = DUR[mode] ?? DUR.loud
   let first = true
-  const all = list.map(p => (p.smash ?? []).map(() => { const g = first ? D.smash : D.smash2; first = false; return g }))
+  const all = list.map(p => (p.smash ?? []).map(() => { const g = p.death ? (first ? D.kill : D.kill2) : first ? D.smash : D.smash2; first = false; return g }))
   const lay = () => {
     let t = 0, end = 0
     const items = list.map((p, i) => {
@@ -299,7 +398,7 @@ export function timeline(list, mode = 'loud') {
   // первый, но не меньше 800 мс. Так sceneTime и настоящая длина совпадают и в самых длинных ходах.
   const flat = all.flatMap((g, i) => g.map((_, j) => [i, j]))
   for (const [i, j] of flat.slice(1).reverse()) { if (out.total <= MAX_SCENE) break; all[i][j] = 0; out = lay() }
-  if (out.total > MAX_SCENE && flat.length) { const [i, j] = flat[0]; all[i][j] = Math.max(800, all[i][j] - (out.total - MAX_SCENE)); out = lay() }
+  if (out.total > MAX_SCENE && flat.length) { const [i, j] = flat[0]; all[i][j] = Math.max(Math.min(800, all[i][j]), all[i][j] - (out.total - MAX_SCENE)); out = lay() }
   return out
 }
 

@@ -83,7 +83,7 @@ test('вето: отмена последней очереди соперник�
   assert.deepEqual(squares(S, 2), ['e1'])
   const T = go(S, { p: 2, k: [s('e1'), 'f3g5'] })
   assert.deepEqual(['e4', 'd5', 'g5', 'd7'].map(x => at(T, x)), ['P', 'p', 'N', null])
-  assert.deepEqual([T.pos.turn, T.led.played, T.led.spent.w, T.line.length], ['b', { w: 3, b: 2 }, true, 4])
+  assert.deepEqual([T.pos.turn, T.led.played, T.led.ready.w[2] > 4, T.line.length], ['b', { w: 3, b: 2 }, true, 4])
   assert.equal(Object.values(T.pos.pc).some(p => p.fate), false)
   // Отменяется и обычная способность соперника, но её расход не возвращается.
   const M = go(game('zero', 'charge'), 'e2e4', { p: 0, k: [s('d7'), 'd7d5'] })

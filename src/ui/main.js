@@ -1138,8 +1138,9 @@ function showSets(fresh = false) {
   })
 }
 function starText(S, c) {
-  if (S.led.spent[c]) return 'Звезда использована.'
-  return starsOf(S)[c] ? 'Звезда открыта.' : `Звезда откроется на ${P.STAR_FROM}-м ходу.`
+  if (starsOf(S)[c]) return 'Звезда открыта.'
+  const loss = P.lossOf(S.pos, c)
+  return `Звезда откроется после потери ${P.STAR_LOSS} очков: потеряно ${loss} из ${P.STAR_LOSS}.`
 }
 
 // ---------- выбор набора ----------

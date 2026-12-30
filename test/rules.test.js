@@ -29,7 +29,7 @@ test('Вето отменяет последнюю очередь соперни
   assert.deepEqual(next(a,2).sq,[s('e1')])
   const b=play(a,power(2,'e1','f3g5'))
   assert.deepEqual(['e4','d5','g5'].map(t=>at(b,t)),['P','p','N'])
-  assert.equal(b.led.spent.w,true)
+  assert.equal(b.led.ready.w[2] > 4,true)
   assert.equal(b.pos.turn,'b')
   // Отменённая очередь чёрных не возвращается в счёт: сыграно по-прежнему две.
   assert.deepEqual(b.led.played,{w:3,b:2})
@@ -37,7 +37,7 @@ test('Вето отменяет последнюю очередь соперни
   assert.ok(!b.pos.ban)
   const d=play(b,'d5e4')
   assert.equal(d.pos.turn,'w')
-  assert.ok(!next(d,2),'звезда одна за партию')
+  assert.ok(next(d,2),'звезда многоразовая, а при открытых умениях перезарядки нет')
 })
 test('Снимок партии после вето восстанавливается',()=>{
   const m=M.createMatch(null,{sets:{w:'zero',b:'speed'},unlock:true})
@@ -49,21 +49,21 @@ test('Снимок партии после вето восстанавливае
   assert.equal(at(M.current(m),'d5'),null)
   assert.equal(at(M.current(m),'f6'),'n')
 })
-test('Обычные умения — с четвёртого собственного хода, звезда — с восьмого',()=>{
-  let S=newGame({sets:{w:'pause',b:'pause'}})
-  const moves=['a2a3','a7a6','b2b3','b7b6','c2c3','c7c6','d2d3','d7d6','e2e3','e7e6','f2f3','f7f6','g2g3','g7g6']
-  S=play(S,...moves.slice(0,6))
-  // Четвёртый ход белых: обычные открыты, звезда ждёт ещё четыре хода.
+test('Обычные умения — с четвёртого собственного хода, звезда — после потерь на 13 очков, перезарядка 8',()=>{
+  const moves=['a2a3','a7a6','b2b3','b7b6','c2c3','c7c6','d2d3','d7d6']
+  // Без потерь звезда закрыта и на четвёртом ходу.
+  let S=play(newGame({sets:{w:'pause',b:'pause'}}),...moves.slice(0,6))
   const four=status(S,'w')
   assert.equal(four[0].ready,true); assert.equal(four[1].ready,true)
-  assert.equal(four[2].ready,false); assert.equal(four[2].wait,4)
-  S=play(S,...moves.slice(6))
-  const eight=status(S,'w')
-  assert.equal(eight[2].wait,0); assert.equal(eight[2].ready,true)
+  assert.deepEqual([four[2].ready,four[2].open,four[2].need],[false,false,13])
+  // Потеряны ферзь и ладья (14 очков): звезда открыта с четвёртого хода.
+  S=play(newGame({sets:{w:'pause',b:'pause'},lost:[{c:'w',t:'q',home:3},{c:'w',t:'r',home:0}]}),...moves.slice(0,6))
+  assert.equal(status(S,'w')[2].ready,true)
   const T=play(S,power(2,'g1h3','h3f4','f4h5'))
-  assert.equal(T.led.spent.w,true)
-  // Весь набор закрыт на следующий собственный ход.
+  assert.equal(T.led.ready.w[2],12)
+  // Весь набор закрыт на следующий собственный ход, звезда ждёт до 12-го.
   assert.ok(status(play(T,'h7h6'),'w').every(x=>!x.ready))
+  assert.equal(status(play(T,'h7h6'),'w')[2].wait,7)
 })
 test('Мину можно поставить на любую свою фигуру, но не на короля',()=>{
   const a=game('charge','4k3/8/8/3p4/4N3/8/8/4K3 w - - 0 1')

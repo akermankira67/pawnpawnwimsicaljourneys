@@ -78,7 +78,7 @@ export default {
     const out = []
     if (S.pos.turn === c) out.push(diedLastTurn(S.pos, c).map(p => p.id + '@' + p.home).join())
     const last = S.line.at(-1)
-    if (!S.led.spent[c] && last && last.c !== c && !last.star) out.push(last.pos.at.join('.') + '/' + last.pos.fx.map(f => f.eid).join('.'))
+    if ((S.unlock || S.led.open[c]) && last && last.c !== c && !last.star) out.push(last.pos.at.join('.') + '/' + last.pos.fx.map(f => f.eid).join('.'))
     return out.join('|')
   },
   restore: (S, c, both) => {
@@ -89,7 +89,7 @@ export default {
     if (timer(S, c, 0) && diedLastTurn(pos, c).some(p => 'pnb'.includes(p.t))) return true
     // Вето возвращает всё, что погибло в отменённой очереди.
     const last = S.line.at(-1)
-    if (S.led.spent[c] || S.side || !last || last.c === c || last.star) return false
+    if ((!S.unlock && !S.led.open[c]) || S.side || !last || last.c === c || last.star) return false
     return Object.entries(last.pos.pc).some(([id, p]) => (both || p.c === c) && !p.fate && pos.pc[id]?.fate && pos.pc[id].fate !== 'hidden')
   }
 }

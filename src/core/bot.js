@@ -826,7 +826,7 @@ function powerJob({ state, color, level, budgetMs, seed, reveal = null, shortlis
       const st = P.status(S, color), gen = start + budget * 0.35
       for (let i = 0; i < 3; i++) {
         if (!st[i]?.ready) continue
-        const def = SETS[set].powers[i], cost = i === 2 ? 70 : 6 + 3 * (def.cd ?? 4)
+        const def = SETS[set].powers[i], cost = (i === 2 ? 16 : 6) + 3 * (def.cd ?? 4)
         // Перебор вариантов делим поровну между готовыми умениями: всего не больше трети бюджета.
         for (const k of leaves(S, i, L, Math.min(gen, Date.now() + budget * 0.12))) {
           const n = cands.length
@@ -834,7 +834,7 @@ function powerJob({ state, color, level, budgetMs, seed, reveal = null, shortlis
           const c = cands[n]
           if (!c) continue
           // Бесплатное действие (без активации) не тратит таймеры: и платы за него нет.
-          const free = c.S.led.lock[color] === S.led.lock[color] && c.S.led.spent[color] === S.led.spent[color]
+          const free = c.S.led.lock[color] === S.led.lock[color] && c.S.led.ready[color][2] === S.led.ready[color][2]
           c.adj += powerBonus(S, color, set, i, k, c.S) - (free ? 0 : cost)
         }
       }

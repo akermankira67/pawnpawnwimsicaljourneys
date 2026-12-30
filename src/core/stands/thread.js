@@ -109,7 +109,7 @@ const settle = (pos, c, st) => (st.cells.length >= 2 || !cellsOf(pos, c, st).len
 
 export default {
   powers: [tow, reel, stitch],
-  key: (S, c) => (S.led.spent[c] ? '' : lost(S.pos, c).map(p => p.t).sort().join('')),
+  key: (S, c) => lost(S.pos, c).map(p => p.t).sort().join(''),
   // Сшивание возвращает потери, пока звезда не потрачена и есть две опоры.
-  restore: (S, c) => !S.led.spent[c] && lost(S.pos, c).length > 0 && own(S.pos, c).length >= 2
+  restore: (S, c) => lost(S.pos, c).length > 0 && own(S.pos, c).length >= 2
 }

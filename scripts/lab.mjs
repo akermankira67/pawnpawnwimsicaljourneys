@@ -207,7 +207,8 @@ async function check({ key, mode, flipped }) {
     if (list.some(p => /^[a-z]+[012]$/.test(p.id)) && sounds.length < 3) fails.push(`звуков ${sounds.length}`)
     // Тряска: слои доски и сцены до 0,15 клетки (обычные — 0,05) только в граде ударов, иначе слои рисунка — до 0,04.
     // Блок .vfx и саму доску не двигает ничто.
-    const smash = list.some(p => p.smash), lim = smash ? (mode === 'loud' ? .15 : .05) : .04
+    // Гибель по смыслу умения (p.death) — без града: доска не трясётся, только слои рисунка.
+    const smash = list.some(p => p.smash && !p.death), lim = smash ? (mode === 'loud' ? .15 : .05) : .04
     for (const a of run.time.anims) {
       const el = a.effect.target, frames = a.effect.getKeyframes().filter(k => k.translate && k.translate !== '0px 0px')
       if (!frames.length) continue
@@ -222,7 +223,7 @@ async function check({ key, mode, flipped }) {
       }
       if (max > lim + 1e-3) fails.push(`слой ${html ? el.className : el.parentNode === el.ownerSVGElement ? 'сцены' : '?'} смещён на ${max.toFixed(3)} клетки`)
     }
-    if (list.some(p => p.smash) && !extra.shake && mode !== 'calm') fails.push('град ударов без тряски')
+    if (smash && !extra.shake && mode !== 'calm') fails.push('град ударов без тряски')
   }
   await new Promise(r => setTimeout(r, total / 2))
   // Слои не ловят ввод: под каждой точкой доски сама доска.

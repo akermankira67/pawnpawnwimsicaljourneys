@@ -1,10 +1,13 @@
 // Общая сцена умения для всех наборов: печать набора, следы сдвигов, возвращения и снятия, узор на затронутых клетках,
 // затем обычный ход очереди, если он есть. Локальные рисунки поверх общей шкалы: орбиты, штрихи, волны, нити и частицы.
 import { SETS } from '../../core/sets.js'
-import { circle, shape, star, tone, HIT, OUT, TINT } from '../vfx-scenes.js'
+import { circle, shape, star, tone, px, HIT, OUT, SOFT, TINT } from '../vfx-scenes.js'
 import { setIcon } from '../power-icons.js'
+import { doom, sounds as deathSounds } from './deaths.js'
 
 export const scenes = {}, dur = { loud:{}, full:{} }, words = {}
+// Голоса гибели фигур (scenes/deaths.js): стили по умениям — таблица DEATH в vfx-plan.js.
+export const sounds = deathSounds
 const ink = '#17111f'
 const strokes = {
   pause:'M-9 -40V-90M9 -40V-90',
@@ -75,23 +78,36 @@ for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
     T.show(seal,t,end,65,100)
     T.at(seal,'scale',0,'1.4').to(seal,'scale',t,t+190,'.85',OUT)
     const {moved,gone,back}=p.delta
+    // Клетки фигур, которые гибнут своей постановкой: пришедший туда боец ждёт рядом и входит после гибели.
+    const doomed=new Set(p.death?gone.map(m=>m.sq):[])
     // Общая метка времени для всех участников массового сдвига.
     for (const m of moved) {
       const [a,b]=S.c(m.from), [u,v]=S.c(m.to)
       const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+color+'" stroke-width="9" stroke-dasharray="16 7"'))
       T.show(trail,end-200,end+180,60,130)
-      S.slide(m.id,m.to,end-200,end)
+      if (doomed.has(m.to)) {
+        const man=S.raise(m.id), l=Math.hypot(u-a,v-b)||1, k=Math.min(80,l*.62)
+        S.mute(man.sq,end-200)
+        T.event(end-200,'sound',{kind:'swish',dur:200})
+        T.to(man.root,'translate',end-200,end,px(u-50-(u-a)/l*k,v-50-(v-b)/l*k),SOFT)
+        S.slide(m.id,m.to,end+1,end+70)
+      } else S.slide(m.id,m.to,end-200,end)
       if (m.as!==m.ch) S.turn(m.id,m.as,end)
     }
+    // Снятые умением гибнут по смыслу умения (p.death) или под градом ударов; вернувшиеся встают уже после этого.
     if (p.smash) S.smash(p.smash[0],end)
     for (const m of gone) S.off(m.id,end+1)
-    for (const m of back) materialize(S,m,end)
-    pts.forEach((s,j)=>trace(S,key,i,s,end-250+Math.min(j,5)*16))
+    for (const m of back) materialize(S,m,end+1)
+    // Узор на клетках; на клетках гибнущих фигур его нет — их гибель показывает сама постановка.
+    const bare=new Set([...doomed,...(p.doom??[]).map(x=>x.twin)])
+    pts.filter(s=>!bare.has(s)).forEach((s,j)=>trace(S,key,i,s,end-250+Math.min(j,5)*16))
     // Обычный ход очереди — после умения.
     const done=p.move ? (S.move(p.move,end+60,180) ?? end+240) : end
     return Math.max(end+420,done+160)
   }
 })
+// Цвет гибели после хода: набор, чья метка её вызвала.
+const SET_OF = { dissolve:'haze', bolt:'calamity', strangle:'web', burn:'flame', erase:'shift', crush:'gravity', cross:'script', vortex:'void', crash:'repel', fade:'zero' }
 function materialize(S,m,t) {
   const man=S.man(m.id,m.ch,m.sq)
   S.on(m.id,t)
@@ -105,9 +121,13 @@ scenes.aftermath=(S,p,t)=>{
     trace(S,'void',0,m.sq,t+160)
     materialize(S,m,t+360)
   }
-  for (const m of p.gone) {
-    trace(S,'haze',1,m.sq,t+160)
-    S.off(m.id,t+400)
-  }
+  // Гибель от метки после хода — по набору метки (m.death из плана), в своё время сцены, без вставки.
+  const {T}=S, a=T.map(t+160), b=T.map(t+640)
+  p.gone.forEach((m,i)=>{
+    trace(S,'haze',1,m.sq,t+100)
+    const man=S.men.get(m.id)
+    if (man) doom(S,[{ style:m.death??'fade', man }],a+i*40,b-a-i*40,{ mode:T.mode, set:SET_OF[m.death]??'haze' })
+    S.off(m.id,t+700)
+  })
   return t+760
 }

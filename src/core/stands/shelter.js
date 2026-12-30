@@ -107,6 +107,6 @@ export default {
   restore: (S, c) => {
     const pos = S.pos, gone = lost(pos, c).length > 0
     return pos.fx.some(f => f.kind === GUARD && f.owner === c) || (gone && own(pos, c, 'p').length > 0) ||
-      (gone && !S.led.spent[c] && foes(pos, c).length > 0)
+      (gone && foes(pos, c).length > 0)
   }
 }

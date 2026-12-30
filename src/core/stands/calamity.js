@@ -76,5 +76,5 @@ export default {
   },
   labels: { 'calamity.warn': 'Предупреждение', 'calamity.chase': 'Преследование' },
   // Расплата зависит от погибших в прошлую очередь соперника и от того, кто их брал.
-  key: (S, c) => (S.pos.turn === c && !S.led.spent[c] ? diedLastTurn(S.pos, c).map(p => p.id + '<' + p.lost.by).join() : '')
+  key: (S, c) => (S.pos.turn === c ? diedLastTurn(S.pos, c).map(p => p.id + '<' + p.lost.by).join() : '')
 }
