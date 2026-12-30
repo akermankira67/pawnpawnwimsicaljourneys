@@ -1,4 +1,4 @@
-// Звук сцен: всё синтезируется Web Audio на месте, файлов и чужих сэмплов нет.
+import { playSample } from './sound-packs.js'
 // sfx.play(events, from, mode) ставит в очередь события шкалы сцены (t в мс) начиная с from и возвращает { stop }.
 // Громкость общая: sfx.setVolume(0…1), 0 — тишина; sfx.setMuted(true) глушит, не забывая громкость. Ошибки звука игру не останавливают.
 // Авторы сцен добавляют свои голоса через sounds модуля (scenes/index.js → sfx.register): (out, at, e, kit) → void.
@@ -119,6 +119,7 @@ export const KINDS = Object.keys(VOICE)
 const kit = { tone, hiss, bell, env, get ctx() { return ctx }, NOTES }
 
 export const sfx = {
+  get kinds() { return Object.keys(VOICE) },
   get volume() { return volume },
   get muted() { return muted },
   setVolume(v) { volume = Math.min(1, Math.max(0, Number(v) || 0)); if (master) master.gain.value = muted ? 0 : volume },
@@ -137,7 +138,10 @@ export const sfx = {
       const out = ctx.createGain(), start = ctx.currentTime + 0.03
       out.gain.value = gain
       out.connect(master)
-      for (const e of events) if (e.t >= from && VOICE[e.kind]) try { VOICE[e.kind](out, start + (e.t - from) / 1000, e) } catch { /* один голос не мешает остальным */ }
+      for (const e of events) if (e.t >= from && VOICE[e.kind]) try {
+        const at = start + (e.t - from) / 1000
+        if (!playSample(e.kind, ctx, out, at)) VOICE[e.kind](out, at, e)
+      } catch { /* один голос не мешает остальным */ }
       // Остановка: шина глохнет за 30 мс, все запланированные голоса уходят вместе с ней.
       return { stop() { try { out.gain.setTargetAtTime(0, ctx.currentTime, 0.01); setTimeout(() => out.disconnect(), 120) } catch { /* уже отключено */ } } }
     } catch { return null }

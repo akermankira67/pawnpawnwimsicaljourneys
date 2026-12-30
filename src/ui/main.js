@@ -2,6 +2,7 @@ import './style.css'
 import { h, icon } from './dom.js'
 import { Board } from './board.js'
 import { pieceSvg } from './pieces.js'
+import { packSettings } from './pack-settings.js'
 import { play as beep, sound } from './sound.js'
 import * as C from '../core/chess.js'
 import * as M from '../core/match.js'
@@ -1355,9 +1356,10 @@ addEventListener('pointermove', e => {
 }, true)
 
 function openSettings() {
-  const set = (k, v) => { prefs[k] = v; applyPrefs() }
+  const packs = packSettings(vfx.sfx.kinds)
+  const set = (k, v) => { packs.stop(); prefs[k] = v; applyPrefs() }
   const range = h('input', { type: 'range', class: 'range', min: '0', max: '100', step: '5', value: String(Math.round(prefs.volume * 100)), disabled: !prefs.sound, oninput: e => set('volume', e.target.value / 100), onchange: () => beep('move') })
-  const dlg = h('dialog', { class: 'dlg', 'aria-labelledby': 'dlg-title', onclose: () => dlg.remove(), onclick: e => { if (e.target === dlg) dlg.close() } },
+  const dlg = h('dialog', { class: 'dlg', 'aria-labelledby': 'dlg-title', onclose: () => { packs.close(); dlg.remove() }, onclick: e => { if (e.target === dlg) dlg.close() } },
     h('div', { class: 'dlg-in' },
       h('header', { class: 'head' }, h('h1', { id: 'dlg-title' }, 'Настройки'), h('button', { class: 'round', type: 'button', 'aria-label': 'Закрыть', onclick: () => dlg.close() }, icon('close'))),
       h('fieldset', { class: 'choice themes' }, h('legend', {}, 'Доска'), h('div', { class: 'opts' }, Object.entries(THEMES).map(([k, v]) =>
@@ -1365,6 +1367,7 @@ function openSettings() {
       choice('Эффекты', FX, prefs.fx, k => set('fx', k)),
       toggle('Звуки', prefs.sound, v => { set('sound', v); range.disabled = !v; beep('move') }),
       h('label', { class: 'toggle' }, h('span', {}, 'Громкость'), range),
+      packs.root,
       toggle('Показывать возможные ходы', prefs.dots, v => set('dots', v)),
       toggle('Координаты на доске', prefs.coords, v => set('coords', v)),
       button('Проверка подключения', () => { dlg.close(); openNet() }, { cls: 'wide' }),

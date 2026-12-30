@@ -1,6 +1,11 @@
-// Звуки синтезируются на месте, файлов нет.
-let ctx
-export const sound = { on: true, volume: 0.8 }
+import { playSample } from './sound-packs.js'
+let ctx, output
+let enabled = true, level = 0.8
+function sync() { if (output) output.gain.value = enabled ? level : 0 }
+export const sound = {
+  get on() { return enabled }, set on(value) { enabled = value; sync() },
+  get volume() { return level }, set volume(value) { level = value; sync() }
+}
 function hit(at, freq, dur, gain, type = 'triangle') {
   const o = ctx.createOscillator(), g = ctx.createGain()
   o.type = type
@@ -18,6 +23,8 @@ export function play(kind) {
     ctx ??= new AudioContext()
     if (ctx.state === 'suspended') ctx.resume()
     const t = ctx.currentTime + 0.005
+    if (!output) { output = ctx.createGain(); output.connect(ctx.destination); sync() }
+    if (playSample(kind, ctx, output, t)) return
     const wood = (at, f, g) => { hit(at, f, 0.07, g); hit(at, f * 2.7, 0.025, g * 0.5, 'square') }
     if (kind === 'move') wood(t, 260, 0.35)
     else if (kind === 'capture') { wood(t, 190, 0.45); wood(t + 0.045, 330, 0.25) }

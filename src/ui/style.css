@@ -325,3 +325,13 @@ legend { padding: 0 0 8px; }
   .split .pw { gap: 6px; } .split .pw-b { padding: 7px 6px; } .split .pw-b > b { font-size: 12px; letter-spacing: -.02em; }
 }
 @media (prefers-reduced-motion: reduce) { .piece { transition: none; } .pulse { animation: none; } .swap-btn.call { animation: none; } }
+
+.packs { min-width: 0; overflow-wrap: anywhere; }
+.packs summary { cursor: pointer; color: var(--accent); }
+.pack-panel, .pack-rows { display: grid; min-width: 0; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.pack-panel { padding: 14px 0 0; margin: 0; border: 0; }
+.pack-panel input, .pack-panel select { min-width: 0; width: 100%; padding: 9px; font: inherit; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; }
+.pack-choice, .pack-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.pack-rows span { grid-column: 1 / -1; font-size: 14px; }
+.pack-rows:empty, .pack-choice button:disabled { display: none; }
+.packs > p:not(:empty) { margin-top: 10px; color: var(--accent); }
