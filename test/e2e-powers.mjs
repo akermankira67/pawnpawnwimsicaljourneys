@@ -113,15 +113,15 @@ async function net() {
   assert.equal(await a.locator('.sp-card').count(), 8)
   await a.locator('[data-set=charge]').click()
   await shot(a, 'pick')
-  await btn(a, 'Выбрать «Заряд»').click()
+  await btn(a, 'Выбрать «Killer Queen»').click()
   await a.getByText('Ждём выбор соперника').waitFor()
   await b.getByText('набор готов').waitFor()
   assert.ok(!JSON.stringify(await saved(b, 'session')).includes('charge'), 'выбор раскрыт раньше времени')
-  await choose(b, 'pause', 'Пауза')
+  await choose(b, 'pause', 'The World')
   for (const p of [a, b]) {
     await p.getByText('Партия начинается').waitFor()
-    assert.match(await p.locator('dialog').innerText(), p === a ? /Заряд[\s\S]*Скрыт до его/ : /Пауза[\s\S]*Скрыт до его/)
-    assert.doesNotMatch(await p.locator('body').innerText(), p === a ? /Пауза/ : /Заряд/)
+    assert.match(await p.locator('dialog').innerText(), p === a ? /Killer Queen[\s\S]*Скрыт до его/ : /The World[\s\S]*Скрыт до его/)
+    assert.doesNotMatch(await p.locator('body').innerText(), p === a ? /The World/ : /Killer Queen/)
   }
   await shot(a, 'sets')
   for (const p of [a, b]) await closeSets(p)
@@ -155,7 +155,7 @@ async function net() {
       .observe(document.querySelector('.boards'), { childList: true, subtree: true, attributes: true })
   })
   await btn(a, 'Подтвердить').click(); await both()
-  await b.getByText('Соперник раскрыл набор: Заряд').waitFor()
+  await b.getByText('Соперник раскрыл набор: Killer Queen').waitFor()
   assert.match(await a.locator('.strip').nth(0).innerText(), /Набор скрыт/)
   // под указателем появилось умение, но описание ждёт движения мыши
   await a.waitForTimeout(600)
@@ -207,7 +207,7 @@ async function net() {
   assert.match(await a.locator('.moves').innerText(), /Подготовка/)
   await btn(b, 'Сдаться').click(); await btn(b, 'Точно?').click()
   await a.getByText('Победа', { exact: true }).waitFor()
-  await a.getByText('Наборы: Аня — Заряд, Боря — Пауза').waitFor()
+  await a.getByText('Наборы: Аня — Killer Queen, Боря — The World').waitFor()
   await shot(a, 'result')
   await btn(a, 'Реванш').click(); await btn(b, 'Согласиться').click()
   for (const p of [a, b]) { await p.locator('.sp').waitFor(); clean(p) }
@@ -222,19 +222,19 @@ async function local() {
   await shot(p, 'setup')
   await btn(p, 'Начать').click()
   await shot(p, 'curtain')
-  await ready(p); await choose(p, 'charge', 'Заряд')
+  await ready(p); await choose(p, 'charge', 'Killer Queen')
   await p.getByText('Чёрные выбирают набор').waitFor()
   // перезагрузка посреди выбора наборов: чужой выбор остаётся скрытым
   await p.reload()
   await btn(p, 'Продолжить').click()
-  assert.doesNotMatch(await p.locator('body').innerText(), /Заряд/)
+  assert.doesNotMatch(await p.locator('body').innerText(), /Killer Queen/)
   await ready(p); await p.locator('[data-set=foresight]').click()
   await p.reload(); await btn(p, 'Продолжить').click(); await ready(p)
-  await btn(p, 'Выбрать «Предвидение»').click()
+  await btn(p, 'Выбрать «King Crimson»').click()
   await p.getByText('Набор соперника скрыт до его первого умения').waitFor()
   await ready(p)
   assert.match(await p.locator('.strip').nth(0).innerText(), /Набор скрыт/)
-  assert.doesNotMatch(await p.locator('body').innerText(), /Предвидение/)
+  assert.doesNotMatch(await p.locator('body').innerText(), /King Crimson/)
   await play(p, 'e2e4 e7e5')
   await btn(p, 'Вернуть ход').click(); await p.getByText('Ход чёрных').first().waitFor(); await ready(p); await count(p, 1)
   await play(p, 'e7e5 g1f3 b8c6 a2a3 a7a6')
@@ -259,7 +259,7 @@ async function local() {
   await btn(p, 'Подтвердить').click()
   // получивший устройство видит сцену хода соперника, нажатие на умение её прерывает и срабатывает
   await ready(p, false); await count(p, 8)
-  await p.getByText('Чёрные раскрыли набор: Предвидение').waitFor()
+  await p.getByText('Чёрные раскрыли набор: King Crimson').waitFor()
   if (shots) await p.screenshot({ path: path.join(shots, 'unveil.png') })
   await p.waitForTimeout(80)
   assert.equal(await scenes(p) > 0, true, 'после шторки нет сцены')
@@ -268,7 +268,7 @@ async function local() {
   await btn(p, 'Закрыть').click()
   assert.equal(await p.evaluate(() => document.activeElement.textContent), 'Наборы')
   assert.equal(await scenes(p), 0)
-  assert.match(await p.locator('.sb-box').allInnerTexts().then(t => t.join(' | ')), /Предвидение/, 'после раскрытия метка чёрных осталась скрытой')
+  assert.match(await p.locator('.sb-box').allInnerTexts().then(t => t.join(' | ')), /King Crimson/, 'после раскрытия метка чёрных осталась скрытой')
   assert.equal(await pieces(p), 30)
   // повтор: шаг вперёд и кнопка играют сцену, прыжок в конец нет
   const end = await layout(p)
@@ -287,7 +287,7 @@ async function local() {
 
 async function fork() {
   const p = await open('?unlock=1')
-  await startLocal(p, ['foresight', 'Предвидение'], ['pause', 'Пауза'])
+  await startLocal(p, ['foresight', 'King Crimson'], ['pause', 'The World'])
   await power(p, 'Развилка').click()
   await move(p, 'e2e4')
   assert.equal(await p.locator('.board').count(), 2)
@@ -316,7 +316,7 @@ async function fork() {
 
 async function side() {
   const p = await open('?unlock=1')
-  await startLocal(p, ['parallel', 'Параллель'], ['pause', 'Пауза'])
+  await startLocal(p, ['parallel', 'D4C'], ['pause', 'The World'])
   await play(p, 'b1c3 e7e6 c3d5 e6d5')
   await power(p, 'Боковая линия').click()
   assert.equal(await p.locator('.rb .mb-on').count(), 1)
@@ -356,7 +356,7 @@ async function sideSkip() {
     }).observe(document.documentElement, { childList: true, subtree: true })
   })
   const why = p.locator('.events', { hasText: 'Доска B закрыта: перенос не выбран' })
-  await startLocal(p, ['parallel', 'Параллель'], ['pause', 'Пауза'])
+  await startLocal(p, ['parallel', 'D4C'], ['pause', 'The World'])
   await play(p, 'b1c3 e7e6 c3d5 e6d5')
   await power(p, 'Боковая линия').click(); await move(p, 'c3b5', 1)
   await btn(p, 'Подтвердить').click(); await ready(p); await boardsNow(p, 2)
@@ -387,7 +387,7 @@ async function sideSkip() {
 // Мат на второй доске: игра предупреждает, но не запрещает.
 async function sideMate() {
   const p = await open('?unlock=1'), warn = p.getByText('Вторая доска сразу закроется: на ней мат или пат. Звезда будет потрачена')
-  await startLocal(p, ['pause', 'Пауза'], ['parallel', 'Параллель'])
+  await startLocal(p, ['pause', 'The World'], ['parallel', 'D4C'])
   await play(p, 'f2f3 e7e5 g2g4 a7a6 a2a3')
   await power(p, 'Боковая линия').click()
   await move(p, 'h7h6', 1); await btn(p, 'Подтвердить').waitFor(); assert.equal(await warn.count(), 0)
@@ -403,7 +403,7 @@ async function sideMate() {
 // Звезда открывается от своих потерь, и узнаёт об этом её владелец после шторки.
 async function star() {
   const p = await open()
-  await startLocal(p, ['repair', 'Ремонт'], ['shift', 'Сдвиг'])
+  await startLocal(p, ['repair', 'Crazy Diamond'], ['shift', 'The Hand'])
   await play(p, 'e2e4 d7d5 d1g4 c8g4 g1f3 g4f3 a2a3')
   await move(p, 'd5e4'); await p.locator('.curtain').waitFor()
   assert.equal(await p.locator('.toasts p').count(), 0)
@@ -428,7 +428,7 @@ async function star() {
 // Ход через ворота: клик по выходу, при двух способах игра спрашивает.
 async function gates() {
   const p = await open('?unlock=1')
-  await startLocal(p, ['gates', 'Порталы'], ['gravity', 'Тяжесть'])
+  await startLocal(p, ['gates', 'Sticky Fingers'], ['gravity', 'Echoes ACT 3'])
   await power(p, 'Ворота').click(); await click(p, 'c3'); await click(p, 'a3')
   await move(p, 'b1a3')
   await p.getByRole('button', { name: /Через ворота/ }).click()
@@ -465,7 +465,7 @@ async function random() {
 }
 
 // Случайные наборы: выбора нет, каждый видит свой набор, чужой скрыт.
-const NAMES = ['Пауза', 'Ремонт', 'Заряд', 'Сдвиг', 'Предвидение', 'Порталы', 'Тяжесть', 'Параллель']
+const NAMES = ['The World', 'Crazy Diamond', 'Killer Queen', 'The Hand', 'King Crimson', 'Sticky Fingers', 'Echoes ACT 3', 'D4C']
 const mineOf = async p => (await p.getByText(/^Ваш набор: /).innerText()).replace('Ваш набор: ', '')
 async function randomNet() {
   const q = '?relay=' + relay.url, a = await open(q, 'Аня'), b = await open(q, 'Боря')
@@ -580,7 +580,7 @@ async function bot() {
   await btn(p, 'Реванш').click(); await count(p, 1) // цвета поменялись, бот начинает сам
   await btn(p, 'В меню').click(); await btn(p, 'Удалить').click(); await btn(p, 'Точно удалить?').click()
   await start('С умениями', 'Чёрные')
-  await choose(p, 'pause', 'Пауза')
+  await choose(p, 'pause', 'The World')
   await count(p, 1)
   assert.equal(await p.locator('.strip .sb.none').count(), 1, 'набор бота показан раньше времени')
   await shot(p, 'bot')
@@ -598,8 +598,8 @@ async function pause() {
   await p.getByRole('radio', { name: 'С умениями' }).check()
   await p.getByRole('radio', { name: 'Ставят игру на паузу' }).check()
   await btn(p, 'Начать').click()
-  await ready(p); await choose(p, 'parallel', 'Параллель')
-  await ready(p); await choose(p, 'pause', 'Пауза')
+  await ready(p); await choose(p, 'parallel', 'D4C')
+  await ready(p); await choose(p, 'pause', 'The World')
   await ready(p)
   await play(p, 'b1c3 e7e6 c3d5 e6d5')
   await power(p, 'Боковая линия').click(); await move(p, 'c3b5', 1)
@@ -637,7 +637,7 @@ async function drop() {
   await b.fill('#code', id)
   await btn(b, 'Подключиться').click()
   for (const p of [a, b]) await p.locator('.sp').waitFor({ timeout: 45000 })
-  await choose(a, 'charge', 'Заряд'); await choose(b, 'pause', 'Пауза')
+  await choose(a, 'charge', 'Killer Queen'); await choose(b, 'pause', 'The World')
   for (const p of [a, b]) await closeSets(p)
   let n = 0
   const both = async () => { n++; await count(a, n); await count(b, n) }
@@ -664,8 +664,8 @@ async function drop() {
   await b.getByRole('button', { name: /Вдвоём/ }).click()
   await b.getByRole('radio', { name: 'С умениями' }).check()
   await btn(b, 'Начать').click()
-  await ready(b); await choose(b, 'charge', 'Заряд')
-  await ready(b); await choose(b, 'pause', 'Пауза')
+  await ready(b); await choose(b, 'charge', 'Killer Queen')
+  await ready(b); await choose(b, 'pause', 'The World')
   await ready(b)
   await play(b, 'e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
   await power(b, 'Мина').click(); await click(b, 'd2'); await move(b, 'd2d4'); await btn(b, 'Подтвердить').click()
@@ -723,8 +723,8 @@ async function mobile() {
     assert.equal(await back(), true); await p.getByRole('button', { name: /Вдвоём/ }).tap()
     await p.getByRole('radio', { name: 'С умениями' }).tap(); await look('setup')
     await btn(p, 'Начать').tap(); await look('curtain'); await pass()
-    await p.locator('[data-set=parallel]').tap(); await look('pick'); await btn(p, 'Выбрать «Параллель»').tap(); await pass()
-    await p.locator('[data-set=pause]').tap(); await btn(p, 'Выбрать «Пауза»').tap(); await pass()
+    await p.locator('[data-set=parallel]').tap(); await look('pick'); await btn(p, 'Выбрать «D4C»').tap(); await pass()
+    await p.locator('[data-set=pause]').tap(); await btn(p, 'Выбрать «The World»').tap(); await pass()
     await look('game')
     for (const uci of ['b1c3', 'e7e6', 'c3d5', 'e6d5']) { await tap(uci); await pass() }
     // долгое нажатие объясняет умение и не запускает его
