@@ -161,11 +161,11 @@ function power(S, after, act, c, viewer) {
 //   sink     — доска расстёгивается под фигурой, она проваливается;   bubble — пузырь накрывает фигуру и лопается;
 //   double   — рядом проявляется копия жертвы из соседнего мира, они касаются и взаимно исчезают.
 // pause0–2 hit · repair0–2 hit · charge1 blast (Мина — взрыв boom, Откат — своя сцена charge2) ·
-// shift0, shift2 erase · foresight0 erase · gates0 strike, gates2 sink · gravity0–2 crush · parallel1 double ·
+// shift0, shift2 erase · foresight0 erase · gates0 hit, gates2 sink · gravity0–2 crush · parallel1 double ·
 // precision0–2 hit · blade0–2 slice · flame0–2 burn · web1 strike, web2 strangle ·
 // void1–2 vortex · script1–2 cross · bloom1 fade · haze0–1 dissolve, haze2 blast (+ dissolve у вторичных целей) ·
 // zero2 fade · thread0–1 strangle · disc1 fade, disc2 fade · repel0–2 crash · speed0–2 strike · spin0 strike,
-// spin1 vortex, spin2 erase · shelter0 fade, shelter2 fade · pack0–2 bite · bubble0–1 strike, bubble2 bubble ·
+// spin1 vortex, spin2 erase · shelter0 fade, shelter2 fade · pack0–2 bite · bubble0–1 hit, bubble2 bubble ·
 // calamity2 bolt (calamity0–1 — после хода, сцена aftermath) · magnet0–1 crush, magnet2 crash (+ crush центра).
 // Остальные умения фигуры не снимают. Гибель от меток после хода (aftermath) — по набору метки, см. AFTER.
 export const DEATH = {
@@ -174,7 +174,7 @@ export const DEATH = {
   charge0: 'blast', charge1: 'blast',
   shift0: 'erase', shift1: 'erase', shift2: 'erase',
   foresight0: 'erase', foresight1: 'erase',
-  gates0: 'strike', gates1: 'sink', gates2: 'sink',
+  gates0: 'hit', gates1: 'sink', gates2: 'sink', // Sticky Fingers: «Ари-ари» в «Туннеле», «Обмен» — разрез на молнии
   gravity0: 'crush', gravity1: 'crush', gravity2: 'crush',
   parallel0: 'fade', parallel1: 'double',
   precision0: 'hit', precision1: 'hit', precision2: 'hit', // Star Platinum: град ударов «Ора-ра-ра»
@@ -193,7 +193,7 @@ export const DEATH = {
   spin0: 'strike', spin1: 'vortex', spin2: 'erase',
   shelter0: 'fade', shelter1: 'fade', shelter2: 'fade',
   pack0: 'bite', pack1: 'bite', pack2: 'bite',
-  bubble0: 'strike', bubble1: 'strike', bubble2: 'bubble',
+  bubble0: 'hit', bubble1: 'hit', bubble2: 'bubble', // Soft & Wet: град вблизи, «Сквозной удар» — пузырь
   calamity0: 'bolt', calamity1: 'bolt', calamity2: 'bolt',
   magnet0: 'crush', magnet1: 'crush', magnet2: 'crash'
 }
