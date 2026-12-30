@@ -298,13 +298,13 @@ test('самая длинная очередь урезается до 8 с: п�
   assert.deepEqual(timeline([{ id: 'shift0', smash: [[1]] }]).items[0].gaps, [DUR.loud.smash])
 })
 
-test('гибель по смыслу умения: стиль у каждого умения, град только у остановки времени', () => {
+test('гибель по смыслу умения: стиль у каждого умения, град у The World, Crazy Diamond и Star Platinum', () => {
   for (const k of keys) for (const i of [0, 1, 2]) {
     const id = k + i
     if (['charge2', 'foresight2', 'parallel2'].includes(id)) continue
     assert.ok(DEATH[id] === 'hit' || STYLE_NAMES.includes(DEATH[id]), id + ': ' + DEATH[id])
   }
-  assert.deepEqual(Object.keys(DEATH).filter(id => DEATH[id] === 'hit'), ['pause0', 'pause1', 'pause2'])
+  assert.deepEqual(Object.keys(DEATH).filter(id => DEATH[id] === 'hit').sort(), ['pause0', 'pause1', 'pause2', 'precision0', 'precision1', 'precision2', 'repair0', 'repair1', 'repair2'])
   assert.equal(of('pause2')[0].death, undefined, 'остановка времени — град ударов')
   for (const [key, style] of [['shift0', 'erase'], ['repel0', 'crash'], ['gravity1', 'crush'], ['flame0', 'burn'], ['thread0', 'strangle'], ['pack0', 'bite'], ['blade0', 'slice'], ['charge1', 'blast'], ['gates2', 'sink'], ['bubble2', 'bubble'], ['void2', 'vortex'], ['calamity2', 'bolt'], ['haze1', 'dissolve'], ['script1', 'cross'], ['bloom1', 'fade']]) {
     const [p] = of(key)

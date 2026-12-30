@@ -160,9 +160,9 @@ function power(S, after, act, c, viewer) {
 //   bolt     — молния сверху, фигура чернеет и осыпается;       fade   — тихое угасание (жертва, обмен, отмена);
 //   sink     — доска расстёгивается под фигурой, она проваливается;   bubble — пузырь накрывает фигуру и лопается;
 //   double   — рядом проявляется копия жертвы из соседнего мира, они касаются и взаимно исчезают.
-// pause0–2 hit · repair0 strike, repair2 crush · charge1 blast (Мина — взрыв boom, Откат — своя сцена charge2) ·
+// pause0–2 hit · repair0–2 hit · charge1 blast (Мина — взрыв boom, Откат — своя сцена charge2) ·
 // shift0, shift2 erase · foresight0 erase · gates0 strike, gates2 sink · gravity0–2 crush · parallel1 double ·
-// precision0 strike, precision1–2 slice · blade0–2 slice · flame0–2 burn · web1 strike, web2 strangle ·
+// precision0–2 hit · blade0–2 slice · flame0–2 burn · web1 strike, web2 strangle ·
 // void1–2 vortex · script1–2 cross · bloom1 fade · haze0–1 dissolve, haze2 blast (+ dissolve у вторичных целей) ·
 // zero2 fade · thread0–1 strangle · disc1 fade, disc2 fade · repel0–2 crash · speed0–2 strike · spin0 strike,
 // spin1 vortex, spin2 erase · shelter0 fade, shelter2 fade · pack0–2 bite · bubble0–1 strike, bubble2 bubble ·
@@ -170,14 +170,14 @@ function power(S, after, act, c, viewer) {
 // Остальные умения фигуры не снимают. Гибель от меток после хода (aftermath) — по набору метки, см. AFTER.
 export const DEATH = {
   pause0: 'hit', pause1: 'hit', pause2: 'hit',
-  repair0: 'strike', repair1: 'strike', repair2: 'crush',
+  repair0: 'hit', repair1: 'hit', repair2: 'hit', // Crazy Diamond: град ударов «Дора-ра-ра»
   charge0: 'blast', charge1: 'blast',
   shift0: 'erase', shift1: 'erase', shift2: 'erase',
   foresight0: 'erase', foresight1: 'erase',
   gates0: 'strike', gates1: 'sink', gates2: 'sink',
   gravity0: 'crush', gravity1: 'crush', gravity2: 'crush',
   parallel0: 'fade', parallel1: 'double',
-  precision0: 'strike', precision1: 'slice', precision2: 'slice',
+  precision0: 'hit', precision1: 'hit', precision2: 'hit', // Star Platinum: град ударов «Ора-ра-ра»
   blade0: 'slice', blade1: 'slice', blade2: 'slice',
   flame0: 'burn', flame1: 'burn', flame2: 'burn',
   web0: 'strangle', web1: 'strike', web2: 'strangle',
