@@ -1,8 +1,10 @@
+import { standRushDefine } from './stand-rush.mjs'
 import { build } from 'esbuild'
 import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises'
 await rm('dist', { recursive: true, force: true })
 await mkdir('dist')
 await build({
+  define: await standRushDefine(),
   entryPoints: { app: 'src/ui/main.js' }, outdir: 'dist', bundle: true, minify: true, format: 'iife', target: 'chrome130',
   loader: { '.woff2': 'file', '.woff': 'empty' }, assetNames: 'fonts/[name]', logLevel: 'warning'
 })

@@ -50,25 +50,43 @@ export async function decodePack(entries, copies) {
   return buffers
 }
 
+// В названиях из однострочного поля ввода не бывает перевода строки.
+export const CLASSIC = '\nclassic'
+const builtIn = new Map()
+async function loadStandRush() {
+  if (typeof STAND_RUSH_WAV === 'undefined') return
+  const decoder = new OfflineAudioContext(2, 1, 44100)
+  for (const [kind, data] of Object.entries(STAND_RUSH_WAV)) {
+    try {
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+      builtIn.set(kind, await decoder.decodeAudioData(bytes.buffer))
+    } catch { /* Для одного недоступного события останется синтез. */ }
+  }
+}
+
 export let active = ''
 let samples = new Map()
-export const ready = (async () => {
+async function restore() {
   try {
     const name = await read('')
-    if (name) {
+    if (name === CLASSIC) active = CLASSIC
+    else if (name) {
       samples = await decodePack(await read(name))
       active = name
     }
   } catch { return 'Не удалось восстановить набор. Включены стандартные звуки.' }
-})()
+}
+
+export const ready = Promise.all([restore(), loadStandRush().catch(() => {})])
+  .then(([message]) => message)
 
 export async function selectPack(name, entries, remove = false) {
   await ready
   const copies = entries ? [] : null
-  const next = name ? await decodePack(entries ?? await read(name), copies) : new Map()
+  const next = name && name !== CLASSIC ? await decodePack(entries ?? await read(name), copies) : new Map()
   await transaction('readwrite', store => {
     if (entries) store.add(copies, name)
-    if (remove && active) store.delete(active)
+    if (remove && active && active !== CLASSIC) store.delete(active)
     return store.put(name, '')
   })
   active = name
@@ -76,7 +94,7 @@ export async function selectPack(name, entries, remove = false) {
 }
 
 export function playSample(kind, ctx, output, at) {
-  const buffer = samples.get(kind)
+  const buffer = samples.get(kind) ?? (active === CLASSIC ? undefined : builtIn.get(kind))
   if (!buffer) return false
   try {
     const source = ctx.createBufferSource()

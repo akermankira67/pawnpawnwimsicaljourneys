@@ -31,6 +31,8 @@ test('Локальные наборы звуков', async t => {
     }
   }
   t.after(() => { delete globalThis.indexedDB; delete globalThis.OfflineAudioContext })
+  globalThis.STAND_RUSH_WAV = { slam: 'AQID', broken: '' }
+  t.after(() => { delete globalThis.STAND_RUSH_WAV })
   const packs = await import('../src/ui/sound-packs.js')
   const clip = n => new File([new Uint8Array(n)], 'clip.wav')
   const move = ['move', clip(1)]
@@ -58,4 +60,27 @@ test('Локальные наборы звуков', async t => {
   assert.deepEqual(await restored.names(), ['Два'])
   assert.equal(restored.playSample('move', ctx, bus, 1), false)
   assert.equal(values.get(''), '')
+  assert.equal(restored.playSample('slam', ctx, bus, 1), true)
+  assert.equal(source.buffer.duration, 3)
+  assert.equal(restored.playSample('broken', ctx, bus, 1), false)
+  await restored.selectPack(restored.CLASSIC)
+  const classic = await import('../src/ui/sound-packs.js?classic')
+  await classic.ready
+  assert.equal(classic.active, classic.CLASSIC)
+  assert.equal(classic.playSample('slam', ctx, bus, 1), false)
+  await classic.selectPack('')
+  assert.equal(classic.playSample('slam', ctx, bus, 1), true)
+})
+
+test('Stand Rush Dark: в сборку попадают 36 звуков сцен', async () => {
+  const { standRushDefine } = await import('../scripts/stand-rush.mjs')
+  const bank = JSON.parse((await standRushDefine()).STAND_RUSH_WAV)
+  const expected = 'rise whoosh swish chime tail hit punch blast slam shatter click stamp chargeFuse chargeTick chargeArm chargeBoom chargeFizzle chargeRewind foreGlass foreLock foreShatter gateZip gateGulp parallelCloth parallelSnap parallelStitch parallelPage dieCrunch dieBurn dieSnap diePop dieSlash dieDrip dieZap dieSuck dieFade'.split(' ')
+  assert.deepEqual(Object.keys(bank).sort(), expected.sort())
+  for (const data of Object.values(bank)) {
+    const wav = Buffer.from(data, 'base64')
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF')
+    assert.equal(wav.toString('ascii', 8, 12), 'WAVE')
+    assert.equal(wav.readUInt32LE(4) + 8, wav.length)
+  }
 })

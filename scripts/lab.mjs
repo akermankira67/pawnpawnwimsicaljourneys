@@ -1,3 +1,4 @@
+import { standRushDefine } from './stand-rush.mjs'
 // Страница просмотра сцен: node scripts/lab.mjs → dist-lab/lab.html. С ключом --check ещё и автопроверка в Chromium,
 // с --shots <папка> — раскадровки.
 import { build } from 'esbuild'
@@ -14,6 +15,7 @@ const out = running ? `dist-lab/run-${process.pid}` : 'dist-lab'
 await rm(running ? out : `${out}/lab.js`, { recursive: true, force: true })
 await mkdir(out, { recursive: true })
 await build({
+  define: await standRushDefine(),
   entryPoints: { lab: 'src/ui/vfx-lab.js' }, outdir: out, bundle: true, format: 'iife', target: 'chrome130', logLevel: 'warning'
 })
 await build({

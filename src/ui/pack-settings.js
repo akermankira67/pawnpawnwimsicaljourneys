@@ -76,7 +76,7 @@ export function packSettings(voices) {
   }))
   const panel = h('fieldset', { class: 'pack-panel' },
     h('div', { class: 'pack-choice' }, list, remove),
-    h('p', { class: 'hint' }, 'Выберите один или несколько файлов. Имена move.wav, check.mp3 и другие коды событий распознаются автоматически. Остальные звуки останутся стандартными.'),
+    h('p', { class: 'hint' }, 'Выберите один или несколько файлов. Имена move.wav, check.mp3 и другие коды событий распознаются автоматически. Для остальных эффектов используется Stand Rush Dark.'),
     title, files, rows, h('p', { class: 'hint' }, 'До 10 секунд и 4 МБ на файл, до 20 МБ на набор. Хранится на этом устройстве.'), save)
   async function run(action) {
     stop()
@@ -84,13 +84,13 @@ export function packSettings(voices) {
     status.textContent = 'Загрузка…'
     try {
       const message = await action()
-      list.replaceChildren(option('', 'Стандартные звуки'), (await packs.names()).map(n => option(n, n)))
+      list.replaceChildren(option('', 'Stand Rush Dark (по умолчанию)'), option(packs.CLASSIC, 'Классический синтез'), (await packs.names()).map(n => option(n, n)))
       status.textContent = message || ''
     } catch (err) {
       status.textContent = err instanceof DOMException ? 'Не удалось сохранить или прочитать набор. Проверьте доступ к хранилищу и свободное место.' : err.message
     } finally {
       list.value = packs.active
-      remove.disabled = !packs.active
+      remove.disabled = !packs.active || packs.active === packs.CLASSIC
       panel.disabled = false
     }
   }
