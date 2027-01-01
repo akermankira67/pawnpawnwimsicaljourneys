@@ -699,7 +699,15 @@ function holding() {
   game.held = on
   if (!on) refresh(false)
 }
-const go = p => { if (locked()) return; finishShow(); const n = game.match().moves.length; viewPly = p >= n ? null : Math.max(0, p); board.selected = null; refresh() }
+function go(p) {
+  if (locked()) return
+  finishShow()
+  const n = game.match().moves.length, from = viewPly ?? n, to = Math.max(0, Math.min(p, n))
+  viewPly = to === n ? null : to
+  board.selected = null
+  // Через несколько очередей прямой путь между позициями не соответствует ходу.
+  refresh(Math.abs(to - from) === 1)
+}
 const step = d => {
   if (locked()) return
   const ply = (viewPly ?? game.match().moves.length) + d
@@ -1014,10 +1022,20 @@ function showNow() {
   else if (b.top < a.top + 6) list.scrollTop -= a.top - b.top + 6
 }
 addEventListener('resize', () => { if (game?.power && game.screen === 'game') showNow() })
+function abilityAt(m, ply) {
+  const rec = m.moves[ply - 1]
+  if (!rec) return null
+  const { act, c } = rec, S = m.states[ply]
+  const i = act.p ?? (act.c !== undefined ? 2 : null), set = S.sets[c]
+  return i !== null && set && S.shown[c] ? { c, set, i, power: SETS[set].powers[i] } : null
+}
+
 // Запись умения: в узком списке вместо названия виден значок.
 function moveText(m, x) {
-  const text = x.text.replace(' · вторая доска: ', ' · B: '), { act, c } = m.moves[x.ply - 1], i = act.p ?? (act.c !== undefined ? 2 : null), set = m.states[x.ply].sets[c]
-  const name = i === null || !set ? null : SETS[set].powers[i].name, head = name && text.startsWith(name) && text.slice(name.length).match(/^(?:: | · | (?=поставлена))/)?.[0]
+  const text = x.text.replace(' · вторая доска: ', ' · B: '), ability = abilityAt(m, x.ply)
+  if (!ability) return text
+  const { set, i, power: { name } } = ability
+  const head = text.startsWith(name) && text.slice(name.length).match(/^(?:: | · | (?=поставлена))/)?.[0]
   if (!head) return text
   const at = name.length + head.length
   return [h('span', { class: 'mv-ic', html: powerIcon(set, i) }), h('span', { class: 'mv-nm' }, text.slice(0, at)), text.slice(at).replaceAll(' · ', '\u00a0·\u00a0')]
@@ -1038,7 +1056,7 @@ function drawBoards(S, v, me, can, animate) {
     boards.replaceChildren(...(two ? [board.el, boardB.el, swap] : [board.el]))
     placeToasts()
   }
-  board.set(A, { animate, last: draft ? scene.last : v.last, check: draft ? scene.check : v.check })
+  board.set(A, { animate, ids: draft ? null : scene.pos.at, last: draft ? scene.last : v.last, check: draft ? scene.check : v.check })
   board.setTag(two ? 'A' : null)
   const fx = effectsFor({ ...S, pos: scene.pos, led: scene.led }, me)
   board.setBadges(fx.badges)
@@ -1047,7 +1065,7 @@ function drawBoards(S, v, me, can, animate) {
   board.setPick(picking('A'))
   if (two) {
     const second = S.side ?? S.gift, diff = differ(A, B)
-    boardB.set(B, { animate, last: scene.lastB, check: scene.checkB ?? (second && !scene.lastB && P.inCheck(second.pos, second.pos.turn) ? P.kingSq(second.pos, second.pos.turn) : null) })
+    boardB.set(B, { animate, ids: draft ? null : second.pos.at, last: scene.lastB, check: scene.checkB ?? (second && !scene.lastB && P.inCheck(second.pos, second.pos.turn) ? P.kingSq(second.pos, second.pos.turn) : null) })
     boardB.setTag('B')
     boardB.setPick(picking('B'))
     board.setDiff(diff); boardB.setDiff(diff)
@@ -1080,6 +1098,17 @@ function powerPanel(m, S, me, can, effects) {
     if (can && !scene.moves.length) box.push(h('p', { class: 'hint' }, 'Обычных ходов нет, выручит только умение.'))
     if (can && S.gift && P.giftOptions(S).length) box.push(button('Перенести фигуры с доски B', () => { flow.transfer(); touch() }, { cls: 'main', ic: 'next' }))
     box.push(powerBar({ set: S.sets[me], status: P.status(S, me), active: null, disabled: !can, onStart: i => { flow.start(i); touch(); (scene.on === 'B' ? boardB : board).el.focus({ preventScroll: true }) } }))
+  }
+  if (!live) {
+    const ability = abilityAt(m, viewPly ?? m.moves.length)
+    if (ability) {
+      const { c, set, i, power } = ability
+      box.push(h('ul', { class: 'pw-list', 'aria-label': 'Использованное умение' },
+        h('li', {}, h('span', { class: 'pw-ic', html: powerIcon(set, i) }),
+          h('div', {}, h('p', { class: 'pw-t' }, h('b', {}, power.name), h('span', {}, KIND[power.kind])),
+            h('p', { class: 'pw-cd' }, SIDE[c] + ' · ' + SETS[set].name),
+            h('p', {}, power.text)))))
+    }
   }
   // Событие видно до следующего хода того же игрока, в том числе во время черновика.
   const news = recentEvents(m.moves, viewPly ?? m.moves.length, newsAt)

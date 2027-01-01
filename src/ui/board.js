@@ -69,14 +69,24 @@ export class Board {
   flip(v = !this.flipped) { if (v !== this.flipped) { this.flipped = v; this.closePromotion(); this.layout() } }
 
   // Переставляет существующие фигуры, чтобы ход был виден как движение.
-  set(position, { animate = true, last = null, check = null, premove = null } = {}) {
+  set(position, { animate = true, ids = null, last = null, check = null, premove = null } = {}) {
     const old = this.pieces, keep = [], free = []
     const need = new Set(position.flatMap((p, i) => (p ? [i] : [])))
-    for (const p of old) if (position[p.s] === p.p && need.has(p.s)) { keep.push(p); need.delete(p.s) } else free.push(p)
+    // В истории несколько одинаковых фигур могут сменить места за одну очередь.
+    // Сверяем и неподвижные клетки: на них могла прийти другая фигура.
+    const tracked = ids && this.ids
+    const matches = (p, s) => p.p === position[s] && (!tracked || this.ids[p.s] === ids[s])
+    for (const p of old) {
+      if (need.has(p.s) && matches(p, p.s)) {
+        if (!animate) p.el.classList.add('still')
+        keep.push(p)
+        need.delete(p.s)
+      } else free.push(p)
+    }
     for (const s of need) {
       const ch = position[s]
-      let i = last && last.to === s ? free.findIndex(p => p.p === ch && p.s === last.from) : -1
-      if (i < 0) i = free.findIndex(p => p.p === ch)
+      let i = !tracked && last && last.to === s ? free.findIndex(p => p.p === ch && p.s === last.from) : -1
+      if (i < 0) i = free.findIndex(p => matches(p, s))
       let p
       if (i >= 0) [p] = free.splice(i, 1)
       else { p = { p: ch, el: h('div', { class: 'piece', html: pieceSvg(ch) }) }; this.layer.append(p.el) }
@@ -90,6 +100,7 @@ export class Board {
     if (this.drag && !keep.includes(this.drag.piece)) this.drop()
     this.pieces = keep
     this.position = position
+    this.ids = ids
     if (this.badges.some(b => b.kind === 'gates')) this.drawFx()
     this.hl = { last, check, premove }
     if (this.selected !== null && !this.ctl.canPick(this.selected)) this.selected = null
