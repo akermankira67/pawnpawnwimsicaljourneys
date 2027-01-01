@@ -128,11 +128,11 @@ test('своя мина гаснет на клетке, чужая молча; �
   }
 })
 
-test('Откат, Развилка и Боковая линия остаются своими сценами', () => {
+test('Откат, Стёртое время и Боковая линия остаются своими сценами', () => {
   const back = of('charge2')[0].undo.flatMap(d => [...d.moved, ...d.back.map(x => ({ ...x, back: true }))])
   assert.ok(back.some(x => x.from === q('e5') && x.to === q('c6')), 'конь ушёл с e5 на c6')
   assert.deepEqual([of('charge2')[0].move.from, of('charge2')[0].move.to], [q('e2'), q('b5')])
-  assert.equal(of('foresight2')[0].moves.length, 2)
+  assert.equal(of('foresight2')[0].delta.moved.length, 2)
   assert.ok(of('parallel2')[0].men.length > 20)
   assert.equal(of('parallel2')[0].moveB.to, q('d3'))
   assert.deepEqual(of('forkPick-take')[0].smash, [[of('forkPick-take')[0].moves[0].cap.id]])

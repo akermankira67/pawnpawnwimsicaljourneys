@@ -85,7 +85,7 @@ const freshly = (B, A, id) => !!A.pc[id]?.fate && !B.pc[id]?.fate && A.pc[id].lo
 function unplay(B, A, str, c) {
   const from = parseSq(str.slice(0, 2)), to = parseSq(str.slice(2, 4)), ids = Object.keys(A.pc).map(Number)
   const went = id => !!A.pc[id] && A.pc[id].c === c && A.pc[id].prev === from &&
-    (A.at.includes(id) ? A.at.indexOf(id) !== B.at.indexOf(id) : freshly(B, A, id))
+    (A.at.includes(id) ? (A.at[to] === id || A.at.indexOf(id) !== B.at.indexOf(id)) : freshly(B, A, id))
   const id = went(A.at[to]) ? A.at[to] : ids.find(went)
   if (!id) return null
   const at = [...A.at], pc = { ...A.pc }, s = at.indexOf(id), land = s >= 0 ? s : A.pc[id].lost.sq
@@ -125,8 +125,10 @@ function power(S, after, act, c, viewer) {
   const by = taken && after.pos.pc[taken.id].lost.by
   const hit = taken ? { id: by, ch: make(c, (S.pos.pc[by] ?? after.pos.pc[by]).t), from: S.pos.at.indexOf(by), to: taken.sq, cap: taken } : null
   const head = { id, c, own, delta }
+  if (id === 'foresight0' && typeof k[0] === 'string') head.predicted = true
   // Чужая мина: ни клетки, ни метки — только сам ход.
   if (id === 'charge0' && !own) return { scene: head, move, hit }
+  if (id === 'foresight0' && !own && typeof k[0] !== 'string') return { scene: { ...head, squares: CENTER }, move, hit }
   const fresh = after.pos.fx.filter(f => f.kind !== 'mine' && !S.pos.fx.some(o => o.eid === f.eid))
   const squares = !own && fresh.some(f => f.concealed) ? CENTER : [...new Set([
     ...k.filter(Number.isInteger),
@@ -161,7 +163,7 @@ function power(S, after, act, c, viewer) {
 //   sink     — доска расстёгивается под фигурой, она проваливается;   bubble — пузырь накрывает фигуру и лопается;
 //   double   — рядом проявляется копия жертвы из соседнего мира, они касаются и взаимно исчезают.
 // pause0–2 hit · repair0–2 hit · charge1 blast (Мина — взрыв boom, Откат — своя сцена charge2) ·
-// shift0, shift2 erase · foresight0 erase · gates0 hit, gates2 sink · gravity0–2 crush · parallel1 double ·
+// shift0, shift2 erase · gates0 hit, gates2 sink · gravity0–2 crush · parallel1 double ·
 // precision0–2 hit · blade0–2 slice · flame0–2 burn · web1 strike, web2 strangle ·
 // void1–2 vortex · script1–2 cross · bloom1 fade · haze0–1 dissolve, haze2 blast (+ dissolve у вторичных целей) ·
 // zero2 fade · thread0–1 strangle · disc1 fade, disc2 fade · repel0–2 crash · speed0–2 strike · spin0 strike,
@@ -198,7 +200,7 @@ export const DEATH = {
   magnet0: 'crush', magnet1: 'crush', magnet2: 'crash'
 }
 // Гибель от метки после хода: по набору метки на жертве, на её убийце или на её клетке.
-const AFTER = { haze: 'dissolve', calamity: 'bolt', web: 'strangle', thread: 'strangle', flame: 'burn', wall: 'burn', foresight: 'erase', gravity: 'crush', script: 'cross', void: 'vortex', magnet: 'crush', repel: 'crash' }
+const AFTER = { haze: 'dissolve', calamity: 'bolt', web: 'strangle', thread: 'strangle', flame: 'burn', wall: 'burn', gravity: 'crush', script: 'cross', void: 'vortex', magnet: 'crush', repel: 'crash' }
 const sign = v => Math.sign(v)
 // Одна жертва: стиль, откуда пришёл удар (from — клетка источника) и для crash — полёт: направление dir [по вертикалям,
 // по горизонталям], run — сколько свободных клеток пролетела, stop — во что врезалась ('edge', 'wall' или id фигуры).
@@ -238,11 +240,14 @@ function afterOf(B, A, m) {
 export function plan({ before: S, after, rec, viewer, historyStops }) {
   const act = rec?.act, c = rec?.c
   if (!S?.pos || !after?.pos || !act || !c) return []
-  const list = [], rival = other(viewer), set = after.sets[c] ?? S.sets[c]
+  const list = [], rival = other(viewer)
   // Первое применение раскрыло набор соперника: блик на его карточке идёт перед всем остальным.
-  const scenes = story({ S, after, viewer, act, c, list, set })
+  const scenes = story({ S, after, viewer, act, c, list })
   // Отдельный обычный ход и проход через ворота уже поставлены своими сценами.
   const power = scenes.find(p => p.delta)
+  if (historyStops?.length && power?.id === 'foresight2' && power.move) {
+    power.steps = historyStops.map((pos, j) => diff(historyStops[j - 1] ?? S.pos, pos))
+  }
   if (historyStops?.length && power && !power.move && !scenes.some(p => p.id === 'gatePass')) {
     const path = [S.pos, ...historyStops, after.pos]
     power.steps = path.slice(1).map((pos, i) => diff(path[i], pos))
@@ -253,12 +258,11 @@ export function plan({ before: S, after, rec, viewer, historyStops }) {
   return scenes
 }
 
-function story({ S, after, viewer, act, c, list, set }) {
+function story({ S, after, viewer, act, c, list }) {
   // Раскрытие без хода и признание мата доску не меняют.
   if (['m', 'p', 't', 'r', 'c'].every(f => act[f] === undefined)) return []
 
   // Развилка: пока ничего не сыграно, позиция одна.
-  if (act.p === 2 && set === 'foresight') return [{ id: 'foresight2', c, moves: act.k.map(m => new Sim(S.pos).move(m)) }]
   if (act.r !== undefined) return [{ id: 'forkAnswer', c, moves: S.fork.moves.map(m => { const sim = new Sim(S.pos); sim.move(m); return sim.move(act.r) }) }]
 
   let move = null, hit = null
@@ -271,7 +275,7 @@ function story({ S, after, viewer, act, c, list, set }) {
     list.push({ id: 'gift', c, men })
     if (typeof act.m === 'string') move = new Sim({ ...S.pos, at, pc }).move(act.m)
   } else if (act.p !== undefined) {
-    const id = set + act.p
+    const id = (after.sets[c] ?? S.sets[c]) + act.p
     if (id === 'charge2') {
       const i = after.line.length - 1, stops = [S.pos, ...S.line.slice(i).map(x => x.pos).reverse()]
       list.push({ id, c, undo: stops.slice(1).map((pos, j) => diff(stops[j], pos)) })
@@ -311,6 +315,7 @@ function story({ S, after, viewer, act, c, list, set }) {
     for (const f of S.pos.fx) {
       if (left.has(f.eid)) continue
       const own = viewer === f.owner, end = { id: 'effectEnd', kind: f.kind, c: f.owner, own }
+      if (f.kind === 'foresight.mark') continue
       if (f.kind === 'mine') {
         // Чужая мина гаснет молча: сопернику нельзя узнать ни клетку, ни сам момент.
         const s = own && f.pid ? after.pos.at.indexOf(f.pid) : -1

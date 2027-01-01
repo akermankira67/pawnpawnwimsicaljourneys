@@ -81,13 +81,8 @@ for (const key of SET_KEYS) SETS[key].powers.forEach((spec,p)=>{
   test(title,()=>{
     const {after,rec,k}=run(key,p)
     assert.equal(inCheck(after.pos,'w'),false)
-    if (id==='foresight2') {
-      // Развилка: ход остаётся за белыми, пока чёрные не дали общий ответ и белые не выбрали пару.
-      assert.ok(after.fork); assert.equal(after.pos.turn,'w')
-      const answered=play(after,{r:after.fork.replies[0]}), fin=play(answered,{c:0})
-      // В историю входят две очереди: выбранный ход белых и ответ чёрных.
-      assert.equal(fin.pos.turn,'w'); assert.equal(fin.fork,null)
-    } else assert.equal(after.pos.turn,'b')
+    assert.equal(after.pos.turn,'b')
+    if (id==='foresight2') assert.equal(after.fork,null)
     if (id==='parallel2') {
       // Вторая доска открыта: ответы идут на обеих досках.
       assert.ok(after.side)
@@ -109,17 +104,7 @@ for (const key of SET_KEYS) SETS[key].powers.forEach((spec,p)=>{
     for(const item of list) assert.equal(typeof SCENES[item.id],'function','нет сцены '+item.id)
     assert.ok(sceneTime(args)>0)
     assert.equal(timeline(list).total,timeline(plan({...args,viewer:'b'})).total)
-    // Во время развилки доска показывает два варианта, а не итог: сверяем только ход сцен.
-    checkScenes(args,!after.fork)
-    if (id==='foresight2') {
-      let S=after
-      for (const [act,scene] of [[{r:after.fork.replies[0]},'forkAnswer'],[{c:0},'forkPick']]) {
-        const r=apply(S,act), next={before:S,after:r.S,rec:r.rec}
-        assert.ok(plan({...next,viewer:'w'}).some(x=>x.id===scene),scene)
-        checkScenes(next,false)
-        S=r.S
-      }
-    }
+    checkScenes(args,true)
   })
 })
 

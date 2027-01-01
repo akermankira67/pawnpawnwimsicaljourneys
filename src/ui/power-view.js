@@ -85,6 +85,7 @@ export function setBadge(key, { onClick = null } = {}) {
 // Состояние одного умения: короткая подпись для кнопки и полная для подсказки.
 function stateOf(p, s) {
   if (!s) return { k: 'off', short: '', long: '' }
+  if (s.free) return { k: 'ready', short: 'бесплатно', long: 'Можно применить без новой перезарядки.', ic: CHECK }
   if (s.ready) return p.star ? { k: 'open', short: 'открыто', long: 'Открыто: после применения снова через 8 ходов.', ic: CHECK } : { k: 'ready', short: 'готово', long: 'Готово.', ic: CHECK }
   // Звезда закрыта, пока потери не достигли 13 очков: замок с потерянным материалом.
   if (p.star && s.open === false) return { k: 'shut', short: `${s.loss} из 13`, long: `Звезда откроется после потери фигур на 13 очков: потеряно ${s.loss}.`, ic: LOCK }
@@ -184,3 +185,4 @@ export function setsDialog({ mine, foe = null, names = ['Ваш набор', 'Н
   queueMicrotask(() => { if (dlg.open) return; if (!dlg.isConnected) document.body.append(dlg); dlg.showModal() })
   return dlg
 }
+

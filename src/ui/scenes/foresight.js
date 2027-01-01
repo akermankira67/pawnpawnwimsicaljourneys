@@ -1,4 +1,4 @@
-// Сцены: «Развилка» набора «Предвидение» и следствия: общий ответ и выбор в развилке.
+import { playDelta } from './extra.js'
 // Каждая сцена: (S — сцена доски A, p — пункт плана, t — начало в мс, B — вторая доска или null, card — карточка соперника) → конец.
 // Время — в мс сцены: каркас растягивает его в k раз и вставляет град ударов (S.smash), см. «API для авторов сцен» в docs/vfx-contract.md.
 // Язык набора: под доской — звёздная глубина будущего. Глаз-ромб, красные черновики ходов, прицел из уголков,
@@ -7,7 +7,7 @@ import { HIT, OUT, RED, SOFT, art, circle, crack, deg, dice, n1, path, poly, px,
 
 // Длительности, мс: полная длина сцены с хвостом, без замаха и града. loud — по нему считается sceneTime,
 // режим «пауза» останавливает часы у обеих программ. После выпуска изменение требует поднять PROTOCOL.
-// Постановка в мс сцены: умения ~950, развилка ~1400, прогноз сбылся и ответ ~980, выбор ~1300; в loud это ×1,6 плюс замах.
+// Стёртое время занимает 1400 мс, в loud это ×1,6 плюс замах.
 export const dur = {
   loud: { foresight2: 3400, forkAnswer: 1800, forkPick: 2300 },
   full: { foresight2: 2200, forkAnswer: 1300, forkPick: 1650 }
@@ -59,52 +59,26 @@ function motes(S, x, y, n, t0, t1, seed, spread = 160) {
 
 export const scenes = {
 
-  // Развилка: звёздное небо под доской, два красных черновика будущего, разрез и две полные позиции рядом.
+  // Звёздное поле проявляет новые позиции фигур до заключительного хода.
   foresight2(S, p, t) {
-    const { T } = S, end = t + 1400
-    S.panel(t, t + 820, RED)
+    const { T } = S
+    S.panel(t, t + 900, RED)
     const night = S.put(S.ground, 0, 0, stars(0, 0, 800, 800, 300, 9))
-    T.show(night, t + 40, t + 860, 240, 200, .55)
-    T.event(t, 'sound', { kind: 'foreGlass', n: 6 })
-    // Два черновика будущего: пути, копии, удары на клетках прихода и узкие полосы над доской.
-    p.moves.forEach((m, i) => {
-      const a = S.c(m.from), b = S.c(m.to), t0 = t + 80 + i * 200, n = i ? 'II' : 'I'
-      speed(S, ...a, t0 - 40, t0 + 260, 41 + i * 3, 22)
-      const l = S.draw(S.line(a, b, `stroke="${RED}" stroke-width="10"`), t0, t0 + 180)
-      T.show(l.el, t0, t + 760, 0, 140)
-      T.show(S.ghost(m.ch, m.to, 'vs-red', S.air), t0 + 150, t + 740, 0, 140, .85)
-      S.ink(b[0], b[1], t0 + 180, { r: 62, color: RED, lines: 16, dur: 80, seed: 30 + i })
-      rings(S, ...b, t0 + 185, 2, 260)
-      const Xc = i ? 560 : 240, box = [[-150, -44], [140, -56], [150, 46], [-138, 54]]
-      const frag = S.put(S.air, Xc, 72, shape(path(box), `fill="${INK}" stroke="${RED}" stroke-width="7"`) + `<g style="clip-path:${poly(box)}">${stars(-150, -60, 300, 120, 50, 3 + i)}<g transform="translate(-30 -52)">${art(m.ch)}</g></g>` + text(n, 40, 'x="-96" fill="#fff"'))
-      T.show(frag, t0 + 60, t + 760, 0, 140)
-      T.at(frag, 'scale', 0, '1 0').to(frag, 'scale', t0 + 60, t0 + 170, '1 1', OUT)
-      T.event(t0 + 60, 'sound', { kind: 'swish', dur: 140 })
+    T.show(night, t, t + 1040, 180, 230, .75)
+    T.event(t, 'sound', { kind: 'foreGlass', n: 6 }).event(t + 360, 'sound', { kind: 'foreShatter' })
+    speed(S, 400, 400, t, t + 700, 41)
+    const steps = p.steps ?? [p.delta], stride = 500 / steps.length
+    steps.forEach((d, j) => {
+      const end = t + 290 + (j + 1) * stride
+      playDelta(S, p, d, end, Math.min(230, stride), RED)
+      for (const sq of [...d.back.map(m => m.sq), ...d.moved.map(m => m.to)]) {
+        const [x, y] = S.c(sq)
+        rings(S, x, y, end - 80, 2, 260)
+        motes(S, x, y, 8, end - 80, end + 250, sq, 100)
+      }
     })
-    // Доска разрезана по косой линии, в щели глубина.
-    const cut = k => [[430 - 44 * k, 0], [430 + 44 * k, 0], [370 + 44 * k, 800], [370 - 44 * k, 800]]
-    const gap = S.put(S.air, 0, 0, stars(320, 0, 160, 800, 130, 4) + shape('M430 0L370 800', `stroke="${RED}" stroke-width="6"`))
-    T.show(gap, t + 600, t + 880, 0, 120)
-    T.at(gap, 'clipPath', 0, poly(cut(0))).to(gap, 'clipPath', t + 600, t + 760, poly(cut(1)), OUT)
-    T.event(t + 600, 'sound', { kind: 'foreShatter' })
-    // Панели раздвигаются в две полные позиции; обведены только изменившиеся фигуры.
-    const views = p.moves.map(m => {
-      const men = [...S.men.values()].filter(x => x.id !== m.cap?.id).map(x => (x.id === m.id ? { ...x, sq: m.to } : x)), [x, y] = S.c(m.to)
-      return `${S.sheet(men)}<rect x="${x - 46}" y="${y - 46}" width="92" height="92" fill="none" stroke="${INK}" stroke-width="20"/><rect x="${x - 46}" y="${y - 46}" width="92" height="92" fill="none" stroke="${RED}" stroke-width="12"/><rect width="800" height="800" fill="none" stroke="${RED}" stroke-width="14"/>`
-    })
-    const back = S.put(S.air, 0, 0, stars(0, 0, 800, 800, 240, 4))
-    T.show(back, t + 760, null, 220)
-    S.beside(views, '', t + 780, t + 1000)
-    ;['I', 'II'].forEach((n, i) => {
-      const s0 = t + 1000 + i * 90, el = S.put(S.air, 200 + i * 400, 160, shape(path([[-46, -32], [44, -38], [48, 32], [-42, 38]]), `fill="${INK}" stroke="${RED}" stroke-width="6"`) + text(n, 42, 'fill="#fff"'))
-      T.show(el, s0, null)
-      T.at(el, 'scale', 0, '2.4 2.4').to(el, 'scale', s0, s0 + 70, '1 1', HIT).at(el, 'rotate', 0, '-12deg').to(el, 'rotate', s0, s0 + 70, `${i ? 4 : -4}deg`, HIT)
-      const burst = S.put(S.air, 200 + i * 400, 160, shape(star(70, 12, 44 + i), `fill="${RED}" opacity=".7"`))
-      T.show(burst, s0 + 60, s0 + 140, 0, 60)
-      T.event(s0 + 70, 'sound', { kind: 'stamp' })
-    })
-    motes(S, 400, 520, 12, t + 1050, end, 29, 330)
-    return end
+    if (p.move) S.move(p.move, t + 1010, 190)
+    return t + 1400
   },
 
   // Общий ответ: один и тот же ход бьёт на обеих досках, половинки печати смыкаются на разделителе.
@@ -210,7 +184,7 @@ export const scenes = {
 }
 
 export const words = {
-  foresight2: () => 'Один ответ для обеих позиций',
+  foresight2: () => 'Стёртое время',
   forkAnswer: () => 'Ответ сыгран на обеих досках',
   forkPick: p => `Сбылась позиция ${p.pick ? 'B' : 'A'}`
 }

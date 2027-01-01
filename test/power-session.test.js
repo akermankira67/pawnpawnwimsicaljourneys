@@ -359,7 +359,7 @@ test('пауза на сцену: длительность одинакова, �
   for (const hostColor of ['w', 'b']) {
     const m = table({ ...PAUSE, hostColor, sets: ['charge', 'shift'] }); m.play(...WHITE_MINE, 'd5e4', 'g1f3'); m.link(false); m.link(true); m.same()
     const b = table({ ...PAUSE, hostColor, sets: ['shift', 'charge'] }); b.play(...BLACK_MINE); b.move('e4d5'); b.step(); b.drop(); b.link(false); b.link(true); b.same()
-    const f = table({ ...PAUSE, hostColor, sets: ['foresight', 'shift'] }); f.play(...LOSSES, { p: 2, k: ['b1c3', 'd2d4'] }, { r: 'g8f6' }, { c: 1 }, 'b1c3')
+    const f = table({ ...PAUSE, hostColor, sets: ['foresight', 'shift'] }); f.play(...LOSSES, { p: 2, k: [20, 'go', 'b1c3'] }, 'g8f6')
     const x = table({ ...PAUSE, hostColor, sets: ['shift', 'gravity'] }); x.play('f2f3', 'e7e5', 'g2g4', 'd8h4'); x.link(false); x.link(true); x.same()
     assert.equal(x.host.match.result.kind, 'checkmate')
     for (const w of [m, b, f, x]) for (const s of [w.host, w.guest]) assert.equal(s.error, null)
@@ -388,20 +388,25 @@ test('чужой grace сверяется: подмена в ходе, отве�
 
 // Белые теряют ферзя, коня и пешку за семь своих ходов: звезда открыта с восьмого.
 const LOSSES = ['h2h3', 'h7h6', 'g2g3', 'g7g6', 'b2b3', 'b7b6', 'e2e4', 'd7d5', 'd1g4', 'c8g4', 'g1f3', 'g4f3', 'a2a3', 'f3e4']
-test('развилка: показ, ответ соперника и выбор', () => {
+test('Эпитафия: тайна до ответа, проверка после переподключения', () => {
   for (const hostColor of ['w', 'b']) {
-    const w = table({ hostColor, sets: ['foresight', 'shift'], tc: { base: 60, inc: 1 } })
-    w.play(...LOSSES)
-    const a = w.side('w'), b = w.side('b'), rows = M.rows(a.match).length
-    w.play({ p: 2, k: ['b1c3', 'd2d4'] })
-    assert.equal(a.myTurn, false); assert.equal(b.myTurn, true)
-    assert.equal(b.move('g8f6'), false, 'сначала ответ на развилку')
+    const w = table({ ...PAUSE, hostColor, sets: ['foresight', 'shift'] })
+    const a = w.side('w'), b = w.side('b')
+    w.play(...WHITE_MINE.slice(0, 6), { p: 0, k: [35, 'b1c3'] })
+    const mark = s => M.current(s.match).pos.fx.find(f => f.kind === 'foresight.mark')
+    assert.ok(mark(a).pid)
+    assert.equal(mark(b).pid, null)
+    w.play('d5e4')
     w.link(false); w.link(true); w.same()
-    w.play({ r: 'g8f6' }); assert.equal(a.myTurn, true)
-    w.play({ c: 1 }); assert.equal(a.myTurn, true)
-    for (const s of [a, b]) { assert.equal(at(s, 'd4'), 'P'); assert.equal(at(s, 'f6'), 'n'); assert.equal(at(s, 'c3'), null) }
-    assert.equal(M.rows(a.match).length, rows + 1)
-    w.play('b1c3', 'e7e6')
+    sealed(w, a)
+    const S = M.current(a.match), other = M.current(b.match)
+    const rescue = P.next(S, 0).opt.find(o => o.v.startsWith('r')).v
+    const act = { p: 0, k: [rescue, 20, 'g1f3'] }
+    assert.equal(P.apply(other, { ...act, s: 'wrong' }), null)
+    w.play(act)
+    assert.equal(at(b, 'e3'), 'P')
+    assert.equal(at(b, 'e4'), 'p')
+    w.link(false); w.link(true); w.same()
   }
 })
 test('сохранение во время выбора наборов', () => {
@@ -518,13 +523,7 @@ test('возврат недоступен после умения, ворот, �
   k.play('e2e4', 'd7d5', 'e4d5', 'e7e6', 'd5e6', 'a7a6', { p: 0, k: [44, 'a2a3'] }, 'a6a5', 'e6f7', 'e8f7')
   assert.equal(at(k.host, 'f7'), 'k'); assert.equal(k.host.match.moves.at(-1).act.x, 1); noUndo(k, k.guest)
 })
-test('возврат недоступен при развилке, второй доске и переносе', () => {
-  const f = table({ sets: ['foresight', 'shift'] }); f.play(...LOSSES)
-  f.play({ p: 2, k: ['b1c3', 'd2d4'] }); noUndo(f, f.host); noUndo(f, f.guest)
-  f.play({ r: 'g8f6' }); noUndo(f, f.host); noUndo(f, f.guest)
-  f.play({ c: 1 }); noUndo(f, f.host); noUndo(f, f.guest)
-  f.play('b1c3', 'e7e6'); undo(f, f.host)
-
+test('возврат недоступен при второй доске и переносе', () => {
   const { s } = sideGame()
   // Сама доска B: на ней возврат недоступен, пока её не закроет перенос или отказ.
   noUndo(s, s.host); noUndo(s, s.guest)

@@ -1,5 +1,5 @@
 // Режим «С умениями»: два браузера через локальный ретранслятор и игра за одним экраном.
-// node test/e2e-powers.mjs [randomNet|randomLocal|dice|net|random|local|fork|side|sideSkip|sideMate|star|gates|bot|pause|mobile|drop] [--shots папка]
+// node test/e2e-powers.mjs [randomNet|randomLocal|dice|net|random|local|reactions|erased|side|sideSkip|sideMate|star|gates|bot|pause|mobile|drop] [--shots папка]
 import { SETS, SET_KEYS } from '../src/core/sets.js'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -254,7 +254,7 @@ async function local() {
   assert.ok(await btn(p, 'Вернуть ход').isDisabled())
   assert.match(await p.locator('.ef').innerText(), /Мина соперника · клетка скрыта/)
   // предварительный показ не выдаёт чужую мину
-  await power(p, 'Прогноз').click(); await click(p, 'f3'); await move(p, 'e5d4')
+  await power(p, 'Эпитафия').click(); await click(p, 'f3'); await move(p, 'e5d4')
   assert.equal(await pieces(p), 31)
   assert.equal(await btn(p, 'Вернуть ход').getAttribute('title'), 'Сначала закончите или отмените умение')
   await btn(p, 'Подтвердить').click()
@@ -271,47 +271,66 @@ async function local() {
   assert.equal(await scenes(p), 0)
   assert.match(await p.locator('.sb-box').allInnerTexts().then(t => t.join(' | ')), /King Crimson/, 'после раскрытия метка чёрных осталась скрытой')
   assert.equal(await pieces(p), 30)
-  // повтор: шаг вперёд и кнопка играют сцену, прыжок в конец нет
+  // Шаги в обе стороны показывают сцену, длинные переходы — эффект перемотки.
   const end = await layout(p)
-  await btn(p, 'Ход назад').click(); assert.equal(await pieces(p), 32); assert.equal(await scenes(p), 0)
+  await btn(p, 'Ход назад').click(); await p.waitForFunction(() => !document.querySelector('.vfx')); assert.equal(await pieces(p), 32)
   await btn(p, 'Ход вперёд').click(); await p.waitForTimeout(80); assert.equal(await scenes(p) > 0, true, 'шаг вперёд без сцены')
   await until(p, end); await p.waitForFunction(() => !document.querySelector('.vfx'))
-  await btn(p, 'В начало').click(); await btn(p, 'К текущей позиции').click(); await p.waitForTimeout(80); assert.equal(await scenes(p), 0)
+  await btn(p, 'В начало').click(); await btn(p, 'К текущей позиции').click(); await p.waitForTimeout(80); assert.ok(await scenes(p) > 0)
   await btn(p, 'Повторить сцену').click(); await p.waitForTimeout(80); assert.equal(await scenes(p) > 0, true, 'повтор без сцены')
   await calm(p); assert.equal(await layout(p), end)
   await btn(p, 'Ход назад').click(); await btn(p, 'Ход назад').click()
   assert.ok(await btn(p, 'Повторить сцену').isDisabled())
   await btn(p, 'К текущей позиции').click()
-  assert.equal(await p.locator('[data-kind=forecast]').count(), 1)
+  assert.equal(await p.locator('.board [data-kind=forecast]').count(), 0)
   clean(p)
 }
 
-async function fork() {
+async function reactions() {
+  for (const forecast of [true, false]) {
+    const p = await open('?unlock=1')
+    await startLocal(p, ['foresight', 'King Crimson'], ['pause', 'The World'])
+    await play(p, 'e2e4 d7d5')
+    if (forecast) {
+      await power(p, 'Эпитафия').click()
+      await click(p, 'd5'); await move(p, 'g1f3')
+      await btn(p, 'Подтвердить').click(); await ready(p)
+      assert.equal(await p.locator('.board [data-kind="foresight.mark"]').count(), 0)
+    } else await play(p, 'g1f3')
+    await play(p, 'd5e4')
+    if (forecast) {
+      await power(p, 'Эпитафия').click()
+      await p.getByRole('button', { name: /Спасти: Пешка/ }).click()
+      await click(p, 'c4')
+    } else {
+      await power(p, 'Стирание времени').click(); await click(p, 'e4')
+      await btn(p, 'Пешка · e4').click(); await click(p, 'b4')
+      await btn(p, 'Переместить фигуру').click()
+      await click(p, 'b1'); await click(p, 'd3')
+    }
+    await move(p, forecast ? 'b1c3' : 'd3f4')
+    await btn(p, 'Подтвердить').click(); await ready(p)
+    await count(p, 5)
+    assert.equal(await pieces(p), 32)
+    assert.match(await layout(p), forecast ? /@c4/ : /@b4/)
+    if (!forecast) assert.match(await layout(p), /@f4/)
+    clean(p)
+  }
+}
+
+async function erased() {
   const p = await open('?unlock=1')
   await startLocal(p, ['foresight', 'King Crimson'], ['pause', 'The World'])
-  await power(p, 'Развилка').click()
-  await move(p, 'e2e4')
-  assert.equal(await p.locator('.board').count(), 2)
-  await move(p, 'd2d4', 1)
-  await p.getByText(/Общие ответы соперника/).waitFor()
-  await shot(p, 'fork-draft')
-  await btn(p, 'Подтвердить').click(); await ready(p)
-  await p.getByText('Чёрные отвечают на развилку').waitFor()
-  await shot(p, 'fork-reply')
-  assert.match(await p.locator('.fork').innerText(), /A: e4 · B: d4[\s\S]*Кf6/)
-  await click(p, 'g8')
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.board')].map(b => [b.querySelectorAll('.cell.sel').length, b.querySelectorAll('.cell.dot').length])), [[1, 2], [1, 2]])
-  await shot(p, 'fork-pick')
-  await click(p, 'g8')
-  await move(p, 'g8f6', 1); await ready(p)
-  await p.getByText('Белые выбирают доску').waitFor()
-  await shot(p, 'fork-choice')
-  assert.match(await p.locator('.fork').innerText(), /ответ: Кf6/)
-  await p.getByRole('button', { name: /Оставить B/ }).click()
-  await count(p, 2)
-  assert.match(await p.locator('.moves').innerText(), /d4[\s\S]*Кf6/)
+  await power(p, 'Стёртое время').click()
+  await click(p, 'b1'); await click(p, 'c4')
+  await btn(p, 'Переместить фигуру').click()
+  await click(p, 'g1'); await click(p, 'd4')
+  await move(p, 'c4e5')
   await boardsNow(p, 1)
-  await move(p, 'e2e4'); await p.locator('.curtain').waitFor(); await ready(p); await count(p, 3)
+  await shot(p, 'erased-time')
+  await btn(p, 'Подтвердить').click(); await ready(p); await count(p, 1)
+  assert.match(await p.locator('.moves').innerText(), /Стёртое время/)
+  await move(p, 'e7e6'); await ready(p); await count(p, 2)
   clean(p)
 }
 
@@ -774,7 +793,7 @@ async function mobile() {
   }
 }
 
-const all = { randomNet, randomLocal, dice, net, random, local, fork, side, sideSkip, sideMate, star, gates, bot, pause, mobile, drop }, only = args.find(a => a in all)
+const all = { randomNet, randomLocal, dice, net, random, local, reactions, erased, side, sideSkip, sideMate, star, gates, bot, pause, mobile, drop }, only = args.find(a => a in all)
 let bad = 0
 await Promise.all(Object.entries(all).filter(([k]) => !only || k === only).map(async ([k, f]) => {
   const t0 = Date.now()

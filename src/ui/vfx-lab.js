@@ -163,7 +163,7 @@ export const CASES = [
   c('reveal', 'Набор раскрыт первым умением', 'gates', 'gravity', [], null, { viewer: 'b', make: unveiling }),
   c('reveal-only', 'Набор раскрыт без хода', 'parallel', 'gravity', [], reveal('parallel'), { viewer: 'b', secret: true }),
   c('charge2', 'Откат', 'charge', 'gravity', [], null, { make: rewind }),
-  c('foresight2', 'Развилка: построение и раскрытие', 'foresight', 'gravity', [], null, { make: fork(0) }),
+  c('foresight2', 'Стёртое время', 'foresight', 'gravity', [], { p: 2, k: K(['c3', 'b5', 'move', 'f3', 'a4', 'b5c3']) }),
   c('forkAnswer', 'Развилка: общий ответ', 'foresight', 'gravity', [], null, { viewer: 'b', make: fork(1) }),
   c('forkPick', 'Развилка: выбор будущего', 'foresight', 'gravity', [], null, { make: fork(2, 1) }),
   c('forkPick-take', 'Развилка: сбылась ветка со взятием', 'foresight', 'gravity', [], null, { make: fork(2, 0, ['c3d5', 'd1b3'], 'a7a6') }),

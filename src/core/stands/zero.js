@@ -4,6 +4,8 @@ import { markGone, edit, qRevive, lost, diedLastTurn, canStand, entry, kingSq, i
 const hook = kind => EFFECTS[kind] ?? {}
 // Метка, которую снимает «Очистка»: на своей живой фигуре, ограничение (penalty) или чужая метка.
 const foul = (pos, c) => f => {
+  // Тайная цель Эпитафии неизвестна, очистка снимает метку целиком.
+  if (f.kind === 'foresight.mark') return f.owner !== c
   const p = f.pid && pos.pc[f.pid]
   return !!p && p.c === c && !p.fate && f.kind !== 'mine' && (hook(f.kind).penalty || f.owner !== c)
 }
@@ -93,3 +95,4 @@ export default {
     return Object.entries(last.pos.pc).some(([id, p]) => (both || p.c === c) && !p.fate && pos.pc[id]?.fate && pos.pc[id].fate !== 'hidden')
   }
 }
+

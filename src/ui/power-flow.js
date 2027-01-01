@@ -5,11 +5,11 @@ import { SETS } from '../core/sets.js'
 
 // Куда игрок нажимает, чтобы сделать ход: проход через ворота показываем по выходу.
 export const dest = m => m.exit ?? m.to
-// Звезда открывается с восьмого собственного хода (в пробной партии без ожидания сразу).
+// Звезда открывается после потери 13 очков материала (в пробной партии без ожидания сразу).
 export const starOpen = (S, c) => !!S.unlock || !!S.led.open?.[c]
 export const starsOf = S => ({ w: starOpen(S, 'w'), b: starOpen(S, 'b') })
 
-// Скрытая мина соперника не должна проступать в предварительном показе за одним экраном.
+// Тайная цель соперника не должна проступать в предварительном показе за одним экраном.
 // Копию запоминаем: движок держит расчёты по самой позиции.
 const veiled = new WeakMap()
 export function veil(S, me) {
@@ -18,8 +18,12 @@ export function veil(S, me) {
   return box[me] ??= hide(S, me)
 }
 function hide(S, me) {
-  const hides = f => f.owner!==me && (f.kind==='mine' && f.pid || f.concealed)
-  const clean = pos => (pos.fx.some(hides) ? { ...pos, fx: pos.fx.map(f => (hides(f) ? (f.concealed ? {...f,cells:[]} : { ...f, pid: null }) : f)) } : pos)
+  const hides = f => f.owner !== me && ((f.kind === 'mine' && f.pid) || f.concealed)
+  const clean = pos => !pos.fx.some(hides) ? pos : { ...pos, fx: pos.fx.map(f => {
+    if (!hides(f)) return f
+    if (f.kind === 'mine' || f.kind === 'foresight.mark') return { ...f, pid: null, s: undefined }
+    return { ...f, cells: [] }
+  }) }
   if (![S.pos, ...S.line.map(x => x.pos)].some(p => p.fx.some(hides))) return S
   return { ...S, pos: clean(S.pos), line: S.line.map(x => ({ ...x, pos: clean(x.pos) })) }
 }
@@ -135,17 +139,7 @@ export class Flow {
       const last = this.k.at(-1)
       // Пройденные ворота после хода исчезнут.
       if (String(last).endsWith('@')) out.pos = { ...out.pos, fx: out.pos.fx.filter(f => f.kind !== 'gates' || f.owner !== me) }
-      if (typeof last === 'string' && last.length >= 4) out[node.board === 'B' ? 'lastB' : 'last'] = { from: parseSq(last.slice(0, 2)), to: landing([...node.pos.fx, ...S.pos.fx], last) }
-      // Развилка: слева первый вариант, справа выбирается второй.
-      if (S.sets[me] === 'foresight' && this.i === 2 && this.k.length) {
-        const ways = this.k.map(str => P.legal(S.pos, me).find(x => x.str === str)), base = P.chars(S.pos)
-        out.A = moveChars(base, ways[0])
-        out.B = ways[1] ? moveChars(base, ways[1]) : base
-        out.pos = null
-        out.on = 'B'
-        out.last = { from: ways[0].from, to: ways[0].to }
-        out.lastB = ways[1] ? { from: ways[1].from, to: ways[1].to } : null
-      }
+      if (typeof last === 'string' && /^[a-h][1-8][a-h][1-8]/.test(last)) out[node.board === 'B' ? 'lastB' : 'last'] = { from: parseSq(last.slice(0, 2)), to: landing([...node.pos.fx, ...S.pos.fx], last) }
       if (!node.done && !(node.end && this.end)) {
         out.end = !!node.end
         if (node.sq) out.squares = node.sq
@@ -274,6 +268,11 @@ export function effectsFor(S, me) {
       continue
     }
     const tone = f.owner === me ? 'mine' : 'foe'
+    if (f.kind === 'foresight.mark' && f.owner === me && S.pos.turn === me && left === 1) {
+      const hit = S.line.at(-1)?.travel?.includes(f.pid)
+      list.push({ kind: f.kind, text: hit ? 'Эпитафия сбылась' : 'Эпитафия не сбылась' })
+      continue
+    }
     if (f.concealed && f.owner !== me) {
       list.push({ kind: f.kind, text: 'Скрытая метка' + (count === null ? '' : ' · ' + turns(count)) })
       continue

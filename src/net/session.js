@@ -9,7 +9,7 @@ import { other } from '../core/chess.js'
 import { sha256 } from '../core/sha256.js'
 import { SET_KEYS } from '../core/sets.js'
 
-export const PROTOCOL = 7
+export const PROTOCOL = 8
 export const ABANDON_MS = 60_000
 const FLAG_GRACE_MS = 5_000
 const cleanName = s => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 20) : '') || 'Соперник'
@@ -432,7 +432,10 @@ export class Session {
       delete act.reveal
       const mine = this.draft?.mine
       if (act.p !== undefined && mine && !m.power.open[this.color]) act.reveal = { set: mine.set, s: mine.s }
-      if (M.isMine(m, act) && !(act.h && act.s)) act = this.hideMine(act)
+      if (M.isPrediction(m, act) && typeof act.k[0] === 'string') {
+        act.s = M.current(m).pos.fx.find(f => f.owner === this.color && f.kind === 'foresight.mark')?.s
+      }
+      if (M.isSecret(m, act) && !(act.h && act.s)) act = this.hideTarget(act)
       if (!act) return false
     }
     const done = M.play(m, act, this.now(), null, { grace: this.sceneTime })
@@ -452,7 +455,7 @@ export class Session {
     this.changed('move')
     return true
   }
-  hideMine(act) {
+  hideTarget(act) {
     const id = M.current(this.match).pos.at[act.k[0]]
     if (!id) return null
     const s = newSalt()
@@ -465,7 +468,7 @@ export class Session {
     if (!m.power) return M.play(m, raw, this.now(), clock, opts)
     const act = M.cleanAct(raw)
     // Исход взятия решает владелец мины, поэтому чужие x, v и открытая мина не принимаются.
-    if (!act || act.x !== undefined || act.s || (M.isMine(m, act) && !M.isSealed(act))) return null
+    if (!act || act.x !== undefined || (act.s && !M.isPrediction(m, act)) || (M.isSecret(m, act) && !M.isSealed(act))) return null
     let done = M.play(m, act, this.now(), clock, opts)
     // Своя мина без сохранённой клетки уже не может сработать.
     if (done?.need) done = M.play(m, { ...act, x: 0 }, this.now(), clock, opts)

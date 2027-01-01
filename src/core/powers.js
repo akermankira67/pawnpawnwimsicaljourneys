@@ -56,6 +56,7 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
   q.turn = other(c)
   q.ply = (pos.ply ?? 0) + 1
   q.hits = []
+  delete q.travel
   q.half = pos.half + 1
   // Эффекты, которые погаснут в конце следующей очереди: по ним её ходы проверяют безопасность короля.
   q = K.markGone(q, led.played)
@@ -80,35 +81,9 @@ const rewind = (S, c) => {
   const i = lastOwn(S, c)
   return i >= 0 && !S.line.slice(i).some(x => x.star) ? i : -1
 }
-const mined = pos => pos.fx.some(f => f.kind === 'mine')
-// Во время развилки умения отключены, поэтому и проход через ворота не годится.
-const forkable = (pos, m) => m.exit === undefined && !m.castle && !m.ep && !m.promo && !(m.cap && mined(pos))
 // X — то, что ядро даёт наборам вторым аргументом list(S, X) и третьим node(S, k, X).
 export const X = { closed, memo, rewind, lastOwn, alive, endTurn, passed }
 
-// Пары ходов, на которые у соперника есть общий ответ (Развилка).
-function fork(S, k) {
-  const c = S.pos.turn, foe = other(c)
-  const ways = memo(S, 'fork', () => legal(S.pos, c).flatMap(m => {
-    if (!forkable(S.pos, m)) return []
-    const raw = doMove(S.pos, m)
-    if (inCheck(raw, foe)) return []
-    const pos = closed(S, S.pos, raw, m)
-    return [{ m, pos, replies: new Map(legal(pos, foe).filter(x => forkable(pos, x)).map(x => [x.str, !!x.cap])) }]
-  }))
-  // Общий ответ — тот же ход того же вида: на обеих досках тихий или на обеих взятие.
-  const shared = (a, b) => [...a.replies].filter(([x, cap]) => b.replies.get(x) === cap).map(([x]) => x)
-  const common = (a, b) => a !== b && shared(a, b).length > 0
-  const way = str => ways.find(w => w.m.str === str)
-  if (!k.length) {
-    const mv = ways.filter(a => ways.some(b => common(a, b))).map(w => w.m)
-    return mv.length ? { view: { say: 'Выберите первый ход', pos: S.pos, mv } } : null
-  }
-  const a = way(k[0])
-  if (k.length === 1) return { view: { say: 'Выберите второй ход', pos: a.pos, mv: ways.filter(b => common(a, b)).map(w => w.m) } }
-  const b = way(k[1])
-  return { view: { say: 'Проверьте общие ответы соперника', pos: b.pos, done: true, replies: shared(a, b) }, raw: { fork: true } }
-}
 // Вторая доска: только расстановка, права и очередь.
 const branch = pos => ({ ...pos, fx: [], hits: [], ban: null })
 // Открытие боковой линии: другой обычный ход на доске B из начала своего прошлого хода.
@@ -128,7 +103,6 @@ function rewindList(S) {
   return !inCheck(base, other(c)) && some(base, c, fits) ? [{ k: [], pos: base, base, line: S.line.slice(0, i), key: old.key, then: fits, note: '' }] : []
 }
 const CORE = {
-  fork: { node: fork, past: true },
   side: { list: sideList, mv: true, past: true, calm: true, board: 'B', say: ['Сделайте другой ход на доске B'] },
   rewind: { list: rewindList, past: true, say: ['Сделайте другой ход из прошлой позиции'] }
 }
@@ -167,15 +141,15 @@ function step(S, i, k) {
     else {
       const v = step(S, i, k.slice(0, -1))?.view, x = k.at(-1)
       const ok = v && (v.sq?.includes(x) || v.mv?.some(m => m.str === x) || v.opt?.some(o => o.v === x))
-      // Скрытая мина соперника: клетку не знаем, но сам ход проверяем.
-      const veiled = k.length === 1 && x === null && i === 0 && S.sets[c] === 'charge' && v
+      // Тайная цель соперника: клетку не знаем, но сам ход проверяем.
+      const veiled = k.length === 1 && x === null && i === 0 && ['charge', 'foresight'].includes(S.sets[c]) && v && v.sq
       if (!ok && !veiled) return null
     }
     const P = POWERS[S.sets[c]][i]
     const node = P.node ? P.node(S, k, X) : plain(S, P, i, k)
     // Свой король не остаётся под ударом и после истечения эффектов в конце очереди.
-    if (node?.raw && !node.raw.fork && !node.raw.undo && !node.raw.side && !P.board && K.exposed(node.raw.pos, c)) return null
-    if (node?.raw && !node.raw.fork && node.view.pos) {
+    if (node?.raw && !node.raw.undo && !node.raw.side && !P.board && K.exposed(node.raw.pos, c)) return null
+    if (node?.raw && node.view.pos) {
       node.view.pos = node.raw.undo ? node.raw.pos : P.board ? node.view.pos : closed(S, node.raw.base ?? S.pos, node.raw.pos, node.raw.m)
       if (!P.board && inCheck(node.view.pos, other(c))) node.view.check = true
     }
@@ -192,17 +166,17 @@ function plain(S, P, i, k) {
   const longer = rest.filter(e => e.k.length > k.length)
   // Вариант может закончиться раньше других: тогда он доступен кнопкой «Завершить» (end).
   if (longer.length && !exact?.then) {
-    const view = { say: P.say?.[k.length] ?? 'Выберите цель', pos: longer[0].board ?? S.pos }
+    const view = { say: P.prompt?.(S, k) ?? P.say?.[k.length] ?? 'Выберите цель', pos: longer[0].board ?? S.pos }
     if (P.board) view.board = P.board
     const next = uniq(longer.map(e => e.k[k.length]))
     if (P.mv) view.mv = longer.map(e => e.m)
-    else if (typeof next[0] === 'string') view.opt = next.map(v => ({ v, label: P.labels?.[v] ?? KINDS[v] ?? v }))
+    else if (typeof next[0] === 'string') view.opt = next.map(v => ({ v, label: typeof P.labels === 'function' ? P.labels(S, v) : P.labels?.[v] ?? KINDS[v] ?? v }))
     else view.sq = next
     if (exact && !exact.then) { view.end = true; return { view, raw: rawEntry(S, exact) } }
     return { view }
   }
   let e = exact ?? list.find(e => e.then && e.k.length < k.length && e.k.every((x, j) => x === k[j]))
-  // Скрытая мина: в чужой программе клетка неизвестна, метка ставится без фигуры.
+  // Тайная цель: в чужой программе клетка неизвестна, метка ставится без фигуры.
   if (!e && k[0] === null) e = { ...list[0], pos: { ...list[0].pos, fx: list[0].pos.fx.map((f, j, all) => (j === all.length - 1 ? { ...f, pid: null } : f)) } }
   if (!e) return null
   if (!e.then) {
@@ -214,7 +188,7 @@ function plain(S, P, i, k) {
   }
   const depth = e.k.length
   const box = memo(S, 'mid' + i + JSON.stringify(e.k) + (k[0] === null), () => ({ pos: e.pos }))
-  if (k.length === depth) return { view: { say: P.say?.[depth] ?? K.OPEN, pos: box.pos, mv: legal(box.pos, S.pos.turn).filter(e.then) } }
+  if (k.length === depth) return { view: { say: P.prompt?.(S, k) ?? P.say?.[depth] ?? K.OPEN, pos: box.pos, mv: legal(box.pos, S.pos.turn).filter(e.then) } }
   if (k.length > depth + 1) return null
   const m = find(box.pos, S.pos.turn, k[depth])
   if (!m || !e.then(m)) return null
@@ -246,13 +220,14 @@ export function status(S, c) {
   return [0, 1, 2].map(i => {
     let { wait, why } = blocked(S, c, i)
     if (!why && !step(S, i, [])) why = POWERS[S.sets[c]][i].past && !S.line.some(x => x.c === c) ? 'Ещё нет прошлого хода' : 'Нет подходящих целей'
-    return { ready: !why, wait, why, ...(i === 2 && starInfo(S, c)) }
+    const free = !why && S.sets[c] === 'foresight' && i === 0 && POWERS.foresight[0].freeNow(S)
+    return { ready: !why, wait, why, ...(free && { free }), ...(i === 2 && starInfo(S, c)) }
   })
 }
 
 // ---------- конец партии ----------
 const hasAct = S => some(S.pos, S.pos.turn) ||
-  [0, 1, 2].some(i => SETS[S.sets[S.pos.turn]].powers[i].kind !== 'reply' && step(S, i, []))
+  [0, 1, 2].some(i => SETS[S.sets[S.pos.turn]].powers[i].kind !== 'reply' && !(S.sets[S.pos.turn] === 'foresight' && i === 0) && step(S, i, []))
 
 export const canRestore = (S, c) => restorable(S, c, false)
 // both — считать и чужие фигуры: откат возвращает их тоже, и для ничьей по материалу это важно.
@@ -274,7 +249,8 @@ function keyOf(S) {
   out.push(pos.at.flatMap((id, s) => (id && pos.pc[id].t === 'p' && pos.pc[id].moved && rankOf(s) === (pos.pc[id].c === 'w' ? 1 : 6) ? [s] : [])).join())
   out.push(pos.fx.map(f => {
     const { eid, owner, of, until, pid, h, s, ...data } = f
-    return [f.kind, owner, until >= K.FOREVER ? 'inf' : until - led.played[of], f.kind === 'mine' ? '' : pid ? at(pid) : '', f.kind === 'mine' ? '' : JSON.stringify(data)].join(':')
+    const hidden = f.kind === 'mine' || f.kind === 'foresight.mark'
+    return [f.kind, owner, until >= K.FOREVER ? 'inf' : until - led.played[of], !hidden && pid ? at(pid) : '', hidden ? '' : JSON.stringify(data)].join(':')
   }).sort().join(' '))
   for (const c of ['w', 'b']) {
     // Скрытый набор входит в ключ только после первого умения: иначе у двух программ ключи разошлись бы.
@@ -426,7 +402,11 @@ function turn(S, raw, act = {}) {
     events.push(x === 'w' ? 'Звезда белых открыта' : 'Звезда чёрных открыта')
   }
   if (raw.undo) events.push('Вето: выберите другой обычный ход')
-  const line = [...(raw.line ?? S.line), { c, pos: base, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
+  // Учитываем и возврат на исходное поле внутри серии. Ключи обеих программ
+  // должны совпадать, даже когда набор ещё не раскрыт.
+  const travel = uniq([...(pos.travel ?? []), ...base.at.filter((id, i) =>
+    id && base.pc[id].c === c && end.at[i] !== id && end.at.includes(id))])
+  const line = [...(raw.line ?? S.line), { c, pos: base, travel, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
   return {
     S: { ...S, pos: end, led, line, gift: null, fork: null, shown: power < 0 ? S.shown : { ...S.shown, [c]: true } },
     info, events, boom, span: raw.span ?? [m?.from ?? null, m ? dest(m) : null],
@@ -458,6 +438,22 @@ function rawOf(S, act) {
     return m && { act: { m: act.m }, pos: doMove(S.pos, m), m, mv: m.str, plain: true, note: K.san(S.pos, m) }
   }
   if (!sound(act.p, act.k) || !act.k.length || ['h', 's'].some(f => act[f] !== undefined && typeof act[f] !== 'string')) return null
+  const epitaph = act.p === 0 && S.sets[S.pos.turn] === 'foresight'
+  // Ответ открывает только успешную метку. Проверяем исходную фигуру,
+  // затем предлагаем те же шаги, которые видел владелец Эпитафии.
+  const response = epitaph && typeof act.k[0] === 'string'
+  if (response) {
+    const f = S.pos.fx.find(x => x.kind === 'foresight.mark' && x.owner === S.pos.turn)
+    if (!f || act.h) return null
+    if (f.h) {
+      const pid = Number(act.k[0].slice(1).split('x')[0]), salt = act.s ?? f.s
+      if (!salt || sha256(salt + ':' + pid) !== f.h || (f.pid && pid !== f.pid)) return null
+      const prior = S.line.at(-2)?.pos.pc[pid]
+      if (!prior || prior.fate || prior.c === S.pos.turn || prior.t === 'k') return null
+      act = { ...act, s: salt }
+      if (!f.pid) S = { ...S, pos: { ...S.pos, fx: S.pos.fx.map(x => x === f ? { ...f, pid } : x) } }
+    }
+  }
   const raw = step(S, act.p, act.k)?.raw
   if (!raw) return null
   const P = POWERS[S.sets[S.pos.turn]][act.p]
@@ -468,15 +464,17 @@ function rawOf(S, act) {
   }
   if (P.check && !P.check(S, act, raw, X)) return null
   const mine = act.p === 0 && S.sets[S.pos.turn] === 'charge', veiled = act.k[0] === null
+  const hidden = mine ? 'mine' : epitaph && !response ? 'foresight.mark' : null
   if (veiled && typeof act.h !== 'string') return null
   // После двоеточия стоят цели, поэтому запись мины другая: иначе клетку хода приняли бы за место мины.
-  const note = mine ? `Мина поставлена · ${raw.note}` : `${titleOf(S, act.p)}: ${raw.note ?? ''}`
+  const title = response ? 'Эпитафия сбылась' : titleOf(S, act.p)
+  const note = mine ? `Мина поставлена · ${raw.note}` : `${title}: ${raw.note ?? ''}`
   const out = { ...raw, power: act.p, act: { p: act.p, k: [...act.k] }, note }
-  if (act.s !== undefined && !mine) out.act.s = act.s
-  if (mine && act.h) {
+  if (act.s !== undefined && !hidden) out.act.s = act.s
+  if (hidden && act.h) {
     const seal = { h: act.h, ...(!veiled && act.s && { s: act.s }) }
     if (seal.s && sha256(seal.s + ':' + S.pos.at[act.k[0]]) !== seal.h) return null
-    const eid = raw.pos.fx.findLast(f => f.kind === 'mine' && f.owner === S.pos.turn)?.eid
+    const eid = raw.pos.fx.findLast(f => f.kind === hidden && f.owner === S.pos.turn)?.eid
     out.pos = { ...raw.pos, fx: raw.pos.fx.map(f => (f.eid === eid ? { ...f, ...seal } : f)) }
     Object.assign(out.act, seal)
   }
@@ -561,13 +559,6 @@ export function apply(S, act) {
   const raw = rawOf(S, act)
   if (!raw) return null
   if (reveal) raw.act.reveal = reveal
-  if (raw.fork) {
-    const node = step(S, 2, act.k).view
-    return {
-      S: { ...S, shown: { ...S.shown, [c]: true }, fork: { by: c, moves: [...act.k], replies: node.replies, reply: null } },
-      rec: { act: raw.act, c, cells: [], from: null, to: null, captured: false, check: false, events: [...(S.shown[c] ? [] : [unveiled(S.sets[c])]), 'Соперник выбирает общий ответ'] }
-    }
-  }
   const side = act.b === undefined ? null : sideStep(S, act.b)
   if (act.b !== undefined && !side) return null
   const done = turn(S, raw, act)
@@ -605,9 +596,6 @@ export function textOf(S, act) {
   if (act?.r !== undefined && S.fork) { const m = find(closedFork(S), toAct(S), act.r); return 'Ответ: ' + (m ? K.san(closedFork(S), m) : act.r) }
   if (act?.reveal && act.p === undefined) return isSet(act.reveal.set) ? unveiled(act.reveal.set) : 'Раскрытие набора'
   const set = S.sets[S.pos.turn] ?? (isSet(act?.reveal?.set) ? act.reveal.set : null)
-  if (act?.p === 2 && set === 'foresight' && Array.isArray(act.k)) {
-    return 'Развилка: ' + act.k.slice(0, 2).map(str => { const m = find(S.pos, S.pos.turn, str); return m ? K.san(S.pos, m) : str }).join(' или ')
-  }
   const out = apply(S, act)
   if (out?.rec) return out.rec.cells.map(x => x.text).join(' ')
   if (act?.p !== undefined) return set && [0, 1, 2].includes(act.p) ? SETS[set].powers[act.p].name : 'Умение'

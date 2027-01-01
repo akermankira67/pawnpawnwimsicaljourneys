@@ -673,8 +673,8 @@ const TYPE = { p: P_, n: N_, b: B_, r: R_, q: Q_, k: K_ }
 // Бот видит позицию глазами соперника: чужой набор, пока не раскрыт, и чужие мины скрыты.
 export function maskFor(S, color) {
   const foe = other(color)
-  const hide = pos => (pos?.fx?.some(f => f.kind === 'mine' && f.owner === foe && (f.pid !== null || f.s !== undefined))
-    ? { ...pos, fx: pos.fx.map(f => { if (f.kind !== 'mine' || f.owner !== foe) return f; const { s, ...rest } = f; return { ...rest, pid: null } }) }
+  const hide = pos => (pos?.fx?.some(f => (f.kind === 'mine' || f.kind === 'foresight.mark') && f.owner === foe && (f.pid !== null || f.s !== undefined))
+    ? { ...pos, fx: pos.fx.map(f => { if ((f.kind !== 'mine' && f.kind !== 'foresight.mark') || f.owner !== foe) return f; const { s, ...rest } = f; return { ...rest, pid: null } }) }
     : pos)
   return {
     ...S, pos: hide(S.pos), line: S.line.map(x => ({ ...x, pos: hide(x.pos) })),

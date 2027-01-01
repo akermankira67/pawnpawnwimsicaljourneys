@@ -161,6 +161,7 @@ export function qCapture(q, by, id) {
 }
 // Перемещение живой фигуры на to; prev — откуда ушла.
 export function qMove(q, id, to) {
+  q.travel = [...(q.travel ?? []), id]
   const from = q.at.indexOf(id)
   if (from >= 0) q.at[from] = 0
   q.at[to] = id
@@ -171,7 +172,7 @@ export function qMove(q, id, to) {
 export function qRevive(q, id, to) {
   q.at[to] = id
   q.pc[id] = { ...q.pc[id], fate: null, moved: true }
-  q.fx = q.fx.filter(f => f.pid !== id || f.kind === 'mine')
+  q.fx = q.fx.filter(f => f.pid !== id || f.kind === 'mine' || f.kind === 'foresight.mark')
   q.half = -1
 }
 // Новая пешка (или фигура типа t) с новым ID; стартовое поле — место создания.
@@ -315,12 +316,14 @@ export const find = (pos, c, str) => legal(pos, c).find(m => m.str === str) ?? n
 
 export function doMove(pos, m) {
   const q = edit(pos), p = q.pc[m.id], to = dest(m)
+  q.travel = [...(pos.travel ?? []), m.id]
   if (m.cap) qCapture(q, m.id, m.cap)
   q.at[m.from] = 0
   q.at[to] = m.id
   q.pc[m.id] = { ...p, t: m.promo ?? p.t, moved: true, prev: m.from }
   if (m.castle) {
     const row = m.from - 4, [a, b] = m.castle === 'k' ? [7, 5] : [0, 3], rook = q.at[row + a]
+    q.travel.push(rook)
     q.at[row + a] = 0
     q.at[row + b] = rook
     q.pc[rook] = { ...q.pc[rook], moved: true, prev: row + a }

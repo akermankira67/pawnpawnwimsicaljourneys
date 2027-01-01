@@ -462,70 +462,23 @@ test('спецперемещение ладьи снимает рокировк�
 })
 
 // ---------- Предвидение ----------
-test('Прогноз: без перемещения метка истекает', () => {
+test('Эпитафия: без перемещения метка истекает', () => {
   const S = go(game(START, 'foresight'), use(0, 'g8', 'e2e4'), 'a7a6', 'd2d4', 'g8f6', 'a2a3')
   see(go(S, 'f6e4'), { e4: 'n' })
 })
-test('Прогноз: король и свои фигуры не цель', () => {
+test('Эпитафия: король и свои фигуры не цель', () => {
   const S = game(START, 'foresight')
   no(S, use(0, 'e8', 'e2e4'))
   no(S, use(0, 'g1', 'e2e4'))
   no(S, use(0, 'e5', 'e2e4'))
 })
 
-const FORK = '7k/8/8/8/8/8/8/K1R5 w - - 0 1'
-test('Развилка: пример из задания и сохранение на каждом шаге', () => {
-  let S = goSaved(game(START, 'foresight'), use(2, 'e2e4', 'd2d4'))
-  assert.equal(P.toAct(S), 'b')
-  assert.deepEqual(S.led.played, { w: 0, b: 0 }, 'до выбора ход не тратится')
-  assert.ok(S.fork.replies.includes('g8f6'))
-  S = goSaved(S, { r: 'g8f6' })
-  assert.equal(P.toAct(S), 'w')
-  see(goSaved(S, { c: 0 }), { e4: 'P', d2: 'P', d4: null, f6: 'n' })
-  S = goSaved(S, { c: 1 })
-  see(S, { e2: 'P', e4: null, d2: null, d4: 'P', f6: 'n', g8: null })
-  assert.equal(S.fork, null)
-  assert.equal(S.pos.turn, 'w')
-  assert.equal(P.toAct(S), 'w')
-  assert.deepEqual(S.led.played, { w: 1, b: 1 })
-  assert.equal(S.line.length, 2, 'в истории ровно две очереди')
-  assert.equal(S.led.ready.w[2], 1 + P.STAR_CD)
-  S = goSaved(S, 'e2e4', 'f6e4', 'g1f3')
-  see(S, { e4: 'n', f3: 'N', d4: 'P' })
-})
-test('Развилка: пока идёт выбор, другие действия закрыты', () => {
-  const S = go(game(START, 'foresight', 'gates'), use(2, 'e2e4', 'd2d4'))
-  no(S, 'g8f6')
-  no(S, use(0, 'g8', 'e6'))
-  no(S, { r: 'g8g5' })
-  no(S, { c: 0 }, 'соперник ещё не ответил')
-  const T = go(S, { r: 'g8f6' })
-  no(T, { c: 2 })
-  no(T, { r: 'b8c6' })
-})
-test('Развилка: одинаковые ходы, шах и пустое пересечение отклоняются без расхода', () => {
-  const S = game(FORK, 'foresight')
-  no(S, use(2, 'c1g1', 'c1g1'), 'одинаковые ходы')
-  no(S, use(2, 'c1c8', 'c1c2'), 'шах')
-  no(S, use(2, 'c1g1', 'c1c7'), 'нет общего ответа')
-  assert.equal(S.led.ready.w[2], P.FIRST, 'без расхода')
-  assert.equal(S.fork, null)
-  const T = go(S, use(2, 'c1g1', 'c1c2'))
-  assert.deepEqual(T.fork.replies, ['h8h7'])
-  no(T, { r: 'h8g8' }, 'ответ есть только на одной доске')
-})
-test('Развилка: превращение, рокировка и взятие на проходе исключены', () => {
-  no(game('8/P7/8/8/4k3/8/7P/K7 w - - 0 1', 'foresight'), use(2, 'a7a8n', 'h2h3'))
-  no(game('4k3/8/8/8/8/8/P7/4K2R w K - 0 1', 'foresight'), use(2, 'e1g1', 'a2a3'))
-  const S = go(game('4k3/3p4/8/4P3/8/8/P7/4K3 b - - 0 1', 'foresight'), 'd7d5')
-  assert.ok(can(S, 'e5d6'))
-  no(S, use(2, 'e5d6', 'a2a3'))
-})
-test('Развилка: при мине соперника взятие пешки не предлагается', () => {
-  const S = go(game(START, 'foresight', 'charge'), 'e2e4')
-  go(S, 'd7d5', use(2, 'e4d5', 'a2a3'))
-  no(go(S, use(0, 'd7', 'd7d5')), use(2, 'e4d5', 'a2a3'), 'отказ был бы подсказкой о мине')
-  no(go(S, use(0, 'h7', 'd7d5')), use(2, 'e4d5', 'a2a3'), 'и для непомеченной пешки')
+test('Стёртое время: перемещения и обычный ход сохраняются одной записью', () => {
+  const S = goSaved(game(START, 'foresight'), use(2, 'b1', 'e4', 'move', 'g1', 'd4', 'e4c5'))
+  see(S, { c5: 'N', d4: 'N', b1: null, g1: null })
+  assert.equal(S.line.length, 1)
+  assert.equal(S.led.ready.w[2], 9)
+  no(S, { r: 'g8f6' })
 })
 
 // ---------- Порталы ----------
@@ -794,10 +747,10 @@ test('два голых короля: нет ничьей, пока возмож
   assert.equal(P.canRestore(S, 'w'), false)
   see(go(S, 'e8e7', 'e2e3', use(1, 'a7', 'a7a6')), { a6: 'p' })
 })
-test('два голых короля: «Вырезанный миг» отсрочивает ничью ровно на свою очередь', () => {
+test('два голых короля: «Стирание времени» отсрочивает ничью ровно на свою очередь', () => {
   const S = go(game('4k3/8/8/8/8/8/4p3/4K3 w - - 0 1', 'pause', 'foresight'), 'e1e2')
   assert.equal(S.result, null)
-  see(go(S, use(1, 'e3', 'e8e7')), { e3: 'p' })
+  see(go(S, use(1, 'e2', 'v' + Object.keys(S.pos.pc).find(id => S.pos.pc[id].fate), 'e3', 'go', 'e8e7')), { e3: 'p' })
   assert.equal(go(S, 'e8e7').result?.kind, 'material')
 })
 test('троекратное повторение считает ожидание умений', () => {

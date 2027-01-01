@@ -3,7 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as C from '../../src/core/chess.js'
 import * as P from '../../src/core/powers.js'
-import { sha256 } from '../../src/core/sha256.js'
+
+import { veil, Flow } from '../../src/ui/power-flow.js'
+import { maskFor } from '../../src/core/bot.js'
+import { plan } from '../../src/ui/vfx-plan.js'
+import { stopsBetween } from '../../src/ui/history.js'
 
 const s = C.parseSq
 const game = (w, b, fen, more) => P.newGame({ sets: { w, b }, unlock: true, ...(fen && { fen }), ...more })
@@ -20,82 +24,88 @@ const go = (S, ...acts) => acts.reduce((S, act) => play(S, act).S, S)
 const at = (S, n) => P.chars(S.pos)[s(n)]
 const idAt = (S, n) => S.pos.at[s(n)]
 const no = (S, act) => assert.equal(P.apply(S, act), null, JSON.stringify(act))
-const squares = (S, i, k = []) => (P.next(S, i, k)?.sq ?? []).map(C.name).sort()
 
-// Каждый предложенный выбор ведёт к допустимому завершению.
-function walk(S, p, k = [], budget = { n: 3000 }) {
-  const v = P.next(S, p, k)
-  assert.ok(v, 'нет узла ' + JSON.stringify(k))
-  if (--budget.n < 0) return
-  const picks = v.sq ?? v.mv?.map(m => m.str) ?? v.opt?.map(o => o.v) ?? []
-  if (v.end || v.done) assert.ok(P.apply(S, { p, k })?.S, 'завершение ' + JSON.stringify(k))
-  else assert.ok(picks.length, 'тупик ' + JSON.stringify(k))
-  for (const x of picks) walk(S, p, [...k, x], budget)
-}
-
-test('прогноз: метка, бесплатное стирание сдвинувшегося врага', () => {
-  const S = go(game('foresight', 'pause'), { p: 0, k: [s('g8'), 'e2e4'] })
-  assert.deepEqual(S.pos.fx.map(f => [f.kind, f.pid]), [['foresight.mark', idAt(S, 'g8')]])
-  const T = go(S, 'g8f6')
-  assert.deepEqual(T.pos.fx.map(f => [f.kind, f.owner, f.pid]), [['foresight.erase', 'w', idAt(T, 'f6')]])
-  assert.deepEqual(squares(T, 0), ['f6'])
-  const ready = T.led.ready.w, lock = T.led.lock.w
-  const { S: U } = play(T, { p: 0, k: [s('f6'), 'd2d4'] })
-  assert.deepEqual([at(U, 'f6'), at(U, 'd4')], [null, 'P'])
-  assert.equal(Object.values(U.pos.pc).find(p => p.c === 'b' && p.t === 'n' && p.fate).lost.cause, 'power')
-  // Бесплатно: таймер и блокировка набора не тратятся.
-  assert.deepEqual([U.led.ready.w, U.led.lock.w, U.pos.fx.length], [ready, lock, 0])
-  // Не сдвинулся — права нет; не воспользовался — право сгорает.
-  assert.equal(go(S, 'a7a6').pos.fx.length, 0)
-  assert.equal(go(T, 'a2a3', 'a7a6').pos.fx.length, 0)
+test('Эпитафия скрыта от соперника и бота, не отражается в записи и в сцене', () => {
+  const S = game('foresight', 'pause')
+  const cast = target => play(S, { p: 0, k: [s(target), 'e2e4'] })
+  const a = cast('g8'), b = cast('b8')
+  assert.deepEqual(a.rec.cells, b.rec.cells)
+  assert.equal(veil(a.S, 'b').pos.fx[0].pid, null)
+  assert.equal(maskFor(a.S, 'b').pos.fx[0].pid, null)
+  const scene = x => plan({ before: S, after: x.S, rec: x.rec, viewer: 'b' })
+  assert.deepEqual(scene(a), scene(b))
+  assert.equal(a.S.key, b.S.key)
+  assert.equal(go(a.S, 'b8c6', 'd2d3').pos.fx.length, 0)
 })
 
-test('прогноз: стирание снимает начальный шах, но не даёт шах; метка под шахом недоступна', () => {
-  const S = go(game('foresight', 'pause', '4k3/r7/8/8/8/8/8/4K3 w - - 0 1'), { p: 0, k: [s('a7'), 'e1f1'] }, 'a7f7')
-  assert.equal(P.inCheck(S.pos, 'w'), true)
-  const T = go(S, { p: 0, k: [s('f7'), 'f1g1'] })
-  assert.deepEqual([at(T, 'f7'), at(T, 'g1')], [null, 'K'])
-  // Слон d7 связан и остаётся на линии: стирание открыло бы шах.
-  const B = go(game('foresight', 'pause', '4k3/3b3p/8/8/B7/8/7P/4K3 w - - 0 1'), { p: 0, k: [s('d7'), 'e1d1'] }, 'd7c6')
-  assert.equal(B.pos.fx[0].kind, 'foresight.erase')
-  assert.deepEqual(squares(B, 0), ['c6', 'h7']) // стирания нет, только обычный «Прогноз»
-  const M = go(B, { p: 0, k: [s('c6'), 'd1e1'] })
-  assert.deepEqual([at(M, 'c6'), M.pos.fx.map(f => f.kind), M.led.lock.w], ['b', ['foresight.mark'], 3])
-  const C = game('foresight', 'pause', '4k3/8/8/8/8/8/4r3/4K3 w - - 0 1')
-  assert.equal(P.next(C, 0, []), null)
+test('Эпитафия срабатывает на возврат коня и не расходует новую перезарядку', () => {
+  const S = game('foresight', 'pause')
+  const T = go(S, { p: 0, k: [s('g8'), 'e2e4'] }, { p: 1, k: ['g8f6', 'f6g8'] })
+  const U = { ...T, unlock: false }
+  const action = 'm' + idAt(T, 'g8')
+  assert.equal(P.status(U, 'w')[0].ready, true)
+  assert.equal(P.status(U, 'w')[0].free, true)
+  assert.ok(P.next(U, 0).opt.some(o => o.v === action))
+  no(U, { p: 0, k: [action, s('b1'), s('b4'), 'g1f3'] })
+  no(U, { p: 0, k: [action, s('e1'), s('e2'), 'g1f3'] })
+  const V = go(U, { p: 0, k: [action, s('b1'), s('b3'), 'g1f3'] })
+  assert.equal(at(V, 'b3'), 'N')
+  assert.deepEqual(V.led.ready.w, T.led.ready.w)
+  assert.equal(V.pos.fx.length, 0)
 })
 
-test('вырезанный миг: возврат рядом с местом гибели, затем можно взять атакующего', () => {
-  const S = go(game('foresight', 'pause'), 'e2e4', 'd7d5', 'a2a3', 'd5e4')
-  assert.deepEqual(squares(S, 1), ['d3', 'd4', 'd5', 'e3', 'e5', 'f3', 'f4', 'f5'])
-  const T = go(S, { p: 1, k: [s('d3'), 'a3a4'] })
-  assert.deepEqual([at(T, 'd3'), at(T, 'e4')], ['P', 'p'])
-  const U = go(S, { p: 1, k: [s('d3'), 'd3e4'] })
-  assert.deepEqual([at(U, 'd3'), at(U, 'e4')], [null, 'P'])
-  no(S, { p: 1, k: [s('d3')] })
-  no(S, { p: 1, k: [s('c3'), 'a3a4'] })
-  assert.equal(P.canRestore(S, 'w'), true)
-  // Только в следующую очередь.
-  no(go(S, 'h2h3', 'a7a6'), { p: 1, k: [s('d3'), 'a3a4'] })
+test('Эпитафия спасает только взятую целью фигуру, в пределах двух клеток', () => {
+  const S = go(game('foresight', 'pause'), 'e2e4', 'd7d5', { p: 0, k: [s('d5'), 'g1f3'] }, 'd5e4')
+  const r = P.next(S, 0).opt.find(x => x.v.startsWith('r')).v
+  no(S, { p: 0, k: [r, s('b4'), 'b1c3'] })
+  const T = go(S, { p: 0, k: [r, s('c4'), 'b1c3'] })
+  assert.equal(at(T, 'c4'), 'P')
+  assert.equal(at(T, 'e4'), 'p')
 })
 
-test('вырезанный миг не предлагает поле, с которого фигура дала бы шах', () => {
-  // Белый конь e6 взят пешкой d7; с d6 и f6 он дал бы шах королю e8.
-  const S = go(game('foresight', 'pause', '4k3/3p4/4N3/8/8/8/7P/4K3 b - - 0 1'), 'd7e6')
-  assert.deepEqual(squares(S, 1), ['d5', 'd7', 'e5', 'e7', 'f5', 'f7'])
+test('Стирание времени: спасение, перемещение и обычный ход вместе и по отдельности', () => {
+  const S = go(game('foresight', 'pause'), 'e2e4', 'd7d5', 'g1f3', 'd5e4')
+  const e = s('e4'), victim = P.next(S, 1, [e]).opt.find(x => x.v.startsWith('v')).v
+  assert.deepEqual(P.next(S, 1).sq, [e])
+  const rescue = [e, victim, s('b4')]
+  no(S, { p: 1, k: [e, victim, s('a4'), 'go', 'b1c3'] })
+  assert.equal(at(go(S, { p: 1, k: [...rescue, 'go', 'b1c3'] }), 'b4'), 'P')
+  const jump = [s('b1'), s('d3'), 'd3f4']
+  assert.equal(at(go(S, { p: 1, k: [e, 'skip', ...jump] }), 'f4'), 'N')
+  const T = go(S, { p: 1, k: [...rescue, 'move', ...jump] })
+  assert.deepEqual(['b4', 'e4', 'f4'].map(x => at(T, x)), ['P', 'p', 'N'])
 })
 
-test('развилка работает со взятиями', () => {
-  const S = game('foresight', 'pause', '4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1')
-  const node = P.next(S, 2, ['e4d5', 'e4e5'])
-  assert.equal(node.done, true)
-  let F = go(S, { p: 2, k: ['e4d5', 'e4e5'] })
-  F = go(F, { r: 'e8d7' })
-  const T = go(F, { c: 0 })
-  assert.deepEqual([at(T, 'd5'), at(T, 'd7'), T.pos.turn, T.led.ready.w[2] > 4], ['P', 'k', 'w', true])
+test('Стёртое время спасает обе потери, сохраняет ход и расходы противника', () => {
+  const S = game('foresight', 'pause', '4k3/8/8/8/8/r2B1N2/PP6/4K1N1 b - - 0 1')
+  const T = go(S, { p: 1, k: ['a3d3', 'd3f3'] })
+  const k = [s('c4'), s('g4'), 'move', s('a2'), s('a6'), 'move', s('b2'), s('b6'), 'g1f3']
+  const flow = new Flow()
+  flow.start(2)
+  for (const x of k) flow.take(x, flow.scene(T, 'w'))
+  const act = flow.scene(T, 'w').act
+  assert.deepEqual(act, { p: 2, k })
+  const { S: U, rec } = play(T, act)
+  assert.deepEqual(['a6','b6','c4','g4','f3'].map(x => at(U,x)), ['P','P','B','N','N'])
+  assert.deepEqual(U.led.ready.b, T.led.ready.b)
+  assert.equal(U.led.ready.w[2], 9)
+  assert.equal(U.fork, null)
+  const historyStops = stopsBetween({ states: [T,U], moves: [rec] }, 0, 1)
+  assert.equal(historyStops.length, 4)
+  const [scene] = plan({ before: T, after: U, rec, viewer: 'w', historyStops })
+  assert.equal(scene.steps.length, 4)
+  assert.equal(scene.move.to, s('f3'))
+  assert.ok(!P.next(T, 2, k.slice(0,3)).sq.includes(s('c4')))
+  assert.ok(!P.next(T, 2, k.slice(0,6)).sq.includes(s('a6')))
 })
 
-test('вырезанный миг и стирание: все выборы ведут к завершению', () => {
-  walk(go(game('foresight', 'pause'), 'e2e4', 'd7d5', 'a2a3', 'd5e4'), 1)
-  walk(go(game('foresight', 'pause'), { p: 0, k: [s('g8'), 'e2e4'] }, 'g8f6'), 0)
+test('Перенос не берёт, не даёт шах, не переносит короля и не превращает пешку', () => {
+  const S = game('foresight', 'pause', '4k3/7p/8/8/8/8/P7/R3K3 w - - 0 1')
+  assert.ok(!P.next(S, 2).sq.includes(s('e1')))
+  assert.ok(!P.next(S, 2, [s('a1')]).sq.includes(s('e5')))
+  assert.ok(!P.next(S, 2, [s('a1')]).sq.includes(s('h7')))
+  assert.ok(!P.next(S, 2, [s('a2')]).sq.includes(s('a8')))
+  const mate = go(game('foresight', 'pause'), 'f2f3','e7e5','g2g4','d8h4')
+  assert.equal(mate.result.kind, 'checkmate')
+  assert.equal(P.next(mate, 2), null)
 })

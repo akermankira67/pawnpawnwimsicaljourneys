@@ -126,7 +126,7 @@ const POWER = {
   foresight: [
     target,
     ring(6, 6, 3) + ring(6, 18, 3) + line('M20.5 4L8.2 16M14.5 14.3L20.5 20M8.2 8L12 11.8'),
-    line('M12 21.5V16M12 16C12 10.5 5.5 11 5.5 4M12 16c0-5.5 6.5-5 6.5-12M2.5 6.5l3-3l3 3M15.5 6.5l3-3l3 3')],
+    line('M11 2a10 10 0 0 0-9 10M13 22a10 10 0 0 0 9-10M12 6v6l4 2M2 19L22 5M3 22L23 8')],
   gates: [
     line('M4 20.5V11a8 8 0 0 1 16 0v9.5zM12 20.500v-9M8.5 14.5l3.5-3.5l3.5 3.5'),
     portals,
@@ -145,6 +145,7 @@ const EFFECT = {
   gift: line('M4.5 11.5h15v9h-15zM3 7.5h18v4H3zM12 7.5v13M12 7.5C7 7.5 6.5 3 9 3s3 4.5 3 4.5s.5-4.5 3-4.5s2 4.5-3 4.5')
 }
 for (const [key, set] of Object.entries(EXTRA)) SET[key] = line(set.glyph)
+EFFECT['foresight.mark'] = POWER.foresight[0]
 EFFECT['calamity.warn'] = POWER.calamity[0]
 EFFECT['calamity.chase'] = POWER.calamity[1]
 for (const [set,kinds] of Object.entries({

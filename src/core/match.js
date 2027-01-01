@@ -85,6 +85,9 @@ export const actKey = x => {
 }
 export const isMine = (m, act) => !!m.power && act?.p === 0 && (m.power.sets[turnOf(m)] ?? act.reveal?.set) === 'charge'
 
+export const isPrediction = (m, act) => !!m.power && act?.p === 0 && (m.power.sets[turnOf(m)] ?? act.reveal?.set) === 'foresight'
+export const isSecret = (m, act) => isMine(m, act) || (isPrediction(m, act) && typeof act.k[0] !== 'string')
+
 // Ждём раскрытия наборов: ходить нельзя, и время не идёт.
 export const needOf = m => (m.power && !m.result && current(m).needReveal) || []
 // Часы идут, когда каждый сделал по первому ходу.
@@ -113,7 +116,7 @@ export const resume = (m, now) => { if (m.turnStart === null) startTurn(m, now, 
 // То, что о ходе знают обе программы: без клетки мины, нераскрытых наборов и мата, который видит только проигравший.
 function publicScene(before, after, rec) {
   if (!after.pos) return { before, after, rec }
-  const pos = p => ({ ...p, fx: p.fx.map(f => { if (f.kind !== 'mine') return f; const { s, ...rest } = f; return { ...rest, pid: null } }) })
+  const pos = p => ({ ...p, fx: p.fx.map(f => { if (f.kind !== 'mine' && f.kind !== 'foresight.mark') return f; const { s, ...rest } = f; return { ...rest, pid: null } }) })
   const hide = S => {
     const secret = c => S.hash[c] && !S.shown[c], out = { ...S, pos: pos(S.pos), line: S.line.map(x => ({ ...x, pos: pos(x.pos) })) }
     out.sets = { w: secret('w') ? null : S.sets.w, b: secret('b') ? null : S.sets.b }
@@ -339,7 +342,7 @@ export function restore(snap, now, secrets = {}, { allowUnlock = false, sealed =
     let act = uci
     if (m.power) {
       act = cleanAct(uci)
-      if (!act || (sealed && isMine(m, act) && !isSealed(act))) return null
+      if (!act || (sealed && isSecret(m, act) && !isSealed(act))) return null
       const key = act.h && act.k[0] === null && Object.hasOwn(secrets, act.h) ? secrets[act.h] : null
       if (key && (!key.c || key.c === turnOf(m))) act = { ...act, k: [key.sq, ...act.k.slice(1)], s: key.s }
     }

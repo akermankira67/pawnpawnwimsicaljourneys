@@ -107,13 +107,13 @@ function trace(S,key,i,s,t) {
 }
 for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
   const id=key+i
-  // Звёздное «Откат» и «Боковая линия», «Развилка» — свои сцены в модулях наборов.
+  // Звёздное «Откат» и «Боковая линия», «Стёртое время» — свои сцены в модулях наборов.
   if (['charge2','parallel2','foresight2'].includes(id)) return
   // Полные длины с замахом: постановка до ~800 мс сцены (звезда ~980), вместе с обычным ходом после умения.
   dur.full[id]=i===2?1550:1200
   dur.loud[id]=i===2?2600:2100
   // Мина тайная: о ней сцена молчит даже для владельца.
-  words[id]=()=>(id==='charge0'?[]:[spec.name])
+  words[id]=p=>(id==='charge0'?[]:[p.predicted ? 'Эпитафия сбылась' : spec.name])
   scenes[id]=(S,p,t)=>{
     const {T}=S, color=TINT[key], pts=p.squares??[]
     const end=t+(i===2?520:340)
@@ -170,7 +170,7 @@ scenes.aftermath=(S,p,t)=>{
   return t+760
 }
 
-function playDelta(S, p, { moved, gone, back }, end, span, color) {
+export function playDelta(S, p, { moved, gone, back }, end, span, color) {
   const { T } = S
   // Клетки фигур, которые гибнут своей постановкой: пришедший туда боец ждёт рядом и входит после гибели.
   const doomed=new Set(p.death?gone.map(m=>m.sq):[])

@@ -166,62 +166,17 @@ test('откат не возвращает расходы и погасшие м
 
 
 
-test('развилка из задания', () => {
+test('Стёртое время не передаёт управление до обычного хода', () => {
   const S = game('foresight', 'pause')
-  const node = P.next(S, 2, ['e2e4', 'd2d4'])
-  assert.equal(node.done, true)
-  assert.ok(node.replies.includes('g8f6'))
-  let F = go(S, { p: 2, k: ['e2e4', 'd2d4'] })
-  assert.deepEqual([P.toAct(F), F.led.played.w, F.line.length], ['b', 0, 0])
-  no(F, 'g8f6'); no(F, { m: 'g8f6' }); no(F, { c: 0 }); no(F, { r: 'e7e9' })
-  F = go(JSON.parse(JSON.stringify(F)), { r: 'g8f6' })
-  assert.equal(P.toAct(F), 'w')
-  const { S: T, rec } = P.apply(F, { c: 1 })
-  assert.deepEqual(['e2', 'e4', 'd4', 'f6'].map(x => at(T, x)), ['P', null, 'P', 'n'])
-  assert.deepEqual([T.pos.turn, T.line.length, T.led.played, T.led.ready.w[2] > 4, T.fork], ['w', 2, { w: 1, b: 1 }, true, null])
-  assert.ok(T.line.every(x => x.star))
-  assert.deepEqual(rec.cells.map(x => x.c), ['w', 'b'])
-  no(S, { p: 2, k: ['e2e4', 'e2e4'] })
+  no(S, { p: 2, k: ['e2e4', 'd2d4'] })
+  no(S, { p: 2, k: [s('b1'), s('c4')] })
+  const T = go(S, { p: 2, k: [s('b1'), s('c4'), 'go', 'c4e5'] })
+  assert.equal(at(T, 'e5'), 'N')
+  assert.equal(T.fork, null)
+  assert.equal(T.line.length, 1)
+  assert.equal(T.line[0].star, true)
+  assert.equal(P.toAct(T), 'b')
 })
-
-test('развилка: ответ одного вида на обеих досках', () => {
-  const S = game('foresight', 'pause', '4kr2/8/8/8/8/8/P6P/4K1N1 w - - 0 1'), k = ['g1f3', 'h2h3']
-  const { replies } = P.next(S, 2, k)
-  assert.equal(replies.includes('f8f3'), false) // взятие на одной доске, тихий ход на другой
-  assert.ok(replies.includes('f8f4'))
-  no(go(S, { p: 2, k }), { r: 'f8f3' })
-  // Взятие одной и той же фигуры на обеих досках остаётся общим.
-  const T = game('foresight', 'pause', '4kr2/8/8/8/8/5N2/P6P/4K3 w - - 0 1')
-  assert.ok(P.next(T, 2, ['a2a3', 'h2h3']).replies.includes('f8f3'))
-})
-
-test('развилка: пустое пересечение из-за вида ответа отклоняет пару без расхода', () => {
-  // У чёрных единственный ход h8g8: после c4g8 это взятие, после c4b5 — тихий ход.
-  const S = game('foresight', 'pause', '7k/8/5KP1/8/2B5/8/8/8 w - - 0 1'), before = JSON.stringify(S)
-  for (const m of ['c4g8', 'c4b5']) assert.deepEqual(P.legal(go(S, m).pos, 'b').map(x => x.str), ['h8g8'])
-  no(S, { p: 2, k: ['c4g8', 'c4b5'] })
-  no(S, { p: 2, k: ['c4b5', 'c4g8'] })
-  assert.equal(P.next(S, 2, []).mv.some(m => m.str === 'c4g8'), false)
-  assert.deepEqual(P.next(S, 2, ['c4b5', 'c4a6']).replies, ['h8g8'])
-  assert.equal(JSON.stringify(S), before)
-})
-
-test('развилка: проход через ворота закрыт обеим сторонам', () => {
-  const S = go(game('foresight', 'gates'), 'a2a3', { p: 1, k: [s('c6'), s('d4'), 'a7a6'] })
-  assert.ok(P.legal(S.pos, 'b').some(m => m.str === 'b8c6@'))
-  const { replies } = P.next(S, 2, ['e2e4', 'h2h3'])
-  assert.ok(replies.includes('b8c6'))
-  assert.equal(replies.some(x => x.includes('@')), false)
-  no(go(S, { p: 2, k: ['e2e4', 'h2h3'] }), { r: 'b8c6@' })
-  // Свои ворота у этого набора не появятся, но движок не должен на это полагаться.
-  const own = { ...S, pos: { ...S.pos, fx: S.pos.fx.map(f => ({ ...f, owner: 'w', of: 'w', a: s('c3'), b: s('d5'), until: 9 })) } }
-  assert.ok(P.legal(own.pos, 'w').some(m => m.str === 'b1c3@'))
-  assert.equal(P.next(own, 2, []).mv.some(m => m.exit !== undefined), false)
-  no(own, { p: 2, k: ['b1c3@', 'h2h3'] })
-})
-
-
-
 
 test('боковая линия из задания', () => {
   let S = go(game('parallel', 'pause', 'rnbqkbnr/pppp1ppp/4p3/8/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'), 'c3d5', 'e6d5')
