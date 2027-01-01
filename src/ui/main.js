@@ -1,5 +1,6 @@
 import './style.css'
 import { h, icon } from './dom.js'
+import { stopsBetween } from './history.js'
 import { Board } from './board.js'
 import { pieceSvg } from './pieces.js'
 import { packSettings } from './pack-settings.js'
@@ -699,20 +700,50 @@ function holding() {
   game.held = on
   if (!on) refresh(false)
 }
-function go(p) {
+function go(p, withScene = false) {
   if (locked()) return
   finishShow()
   const n = game.match().moves.length, from = viewPly ?? n, to = Math.max(0, Math.min(p, n))
+  const stops = game.power && !still.matches ? stopsBetween(game.match(), from, to) : []
+  if (!stops.length && withScene && to > from && game.power && hasScene(to)) return replay(to)
   viewPly = to === n ? null : to
   board.selected = null
+  if (stops.length) {
+    // Если открыт черновик, начинаем с записанного положения, не затрагивая выбор игрока.
+    if (scene?.mode !== 'idle') {
+      const pos = game.match().states[from].pos
+      board.set(P.chars(pos), { ids: pos.at, animate: false })
+      board.el.getBoundingClientRect()
+    }
+    return playSteps(stops)
+  }
   // Через несколько очередей прямой путь между позициями не соответствует ходу.
   refresh(Math.abs(to - from) === 1)
 }
-const step = d => {
-  if (locked()) return
-  const ply = (viewPly ?? game.match().moves.length) + d
-  // Шаг вперёд на одну очередь показывает её сцену, прыжки идут без сцен.
-  if (d === 1 && game.power && hasScene(ply)) { finishShow(); replay(ply) } else go(ply)
+const step = d => go((viewPly ?? game.match().moves.length) + d, d === 1)
+
+// Панель сразу показывает выбранную очередь. Любой ввод завершает показ, как и для сцен.
+function playSteps(stops) {
+  const mark = show = { settle }
+  let timer
+  function settle(animate = false) {
+    if (show !== mark) return
+    clearTimeout(timer)
+    const rest = held
+    show = held = null
+    if (rest) drawBoards(...rest, animate)
+  }
+  function advance() {
+    if (show !== mark) return
+    const pos = stops.shift()
+    if (!pos) return settle(true)
+    const to = pos.at.findIndex((id, s) => id && board.ids?.[s] !== id && board.ids?.includes(id))
+    const last = to < 0 ? null : { from: board.ids.indexOf(pos.at[to]), to }
+    board.set(P.chars(pos), { ids: pos.at, last })
+    timer = setTimeout(advance, 220) // переход фигуры 170 мс и короткая остановка
+  }
+  refresh(false)
+  advance()
 }
 function again() {
   if (locked()) return
