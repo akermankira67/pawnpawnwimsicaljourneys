@@ -436,7 +436,7 @@ const STYLES = {
     const zig = 'M' + pts.map(p => p.map(n1).join(' ')).join('L')
     const el = S.put(S.air, x, y, shape(zig, `fill="none" stroke="${INK}" stroke-width="13" stroke-linejoin="bevel"`) + shape(zig, `fill="none" stroke="${o.tint}" stroke-width="7" stroke-linejoin="bevel"`) + shape(zig, 'fill="none" stroke="#fff" stroke-width="2.500" stroke-linejoin="bevel"'))
     T.show(el, tB, tB + 170, 0, 110)
-    T.event(tB - 60, 'sound', { kind: 'rise', dur: 60 }).event(tB, 'sound', { kind: 'dieZap' }).event(tB, 'sound', { kind: 'blast' })
+    T.event(tB - 60, 'sound', { kind: 'rise', dur: 60 }).event(tB, 'sound', { kind: 'dieZap' }).event(tB, 'sound', { kind: 'calamityThunder' })
     mark(S, x, y - 30, tB, o, 44, 21 + man.id)
     quake(S, tB, o, 220)
     overlay(S, man, 'vs-ink', tB, tB + 60, .95)

@@ -8,7 +8,56 @@ import { doom, sounds as deathSounds } from './deaths.js'
 
 export const scenes = {}, dur = { loud:{}, full:{} }, words = {}
 // Голоса гибели фигур (scenes/deaths.js): стили по умениям — таблица DEATH в vfx-plan.js.
-export const sounds = deathSounds
+// Короткие шумовые жесты для умений без собственной звуковой сцены.
+// Начальная и конечная частоты фильтра, резонанс, длительность в секундах.
+const textures = {
+  pause: [1800, 120, 8, .26], repair: [550, 3400, 12, .23], shift: [4200, 230, 2, .19],
+  foresight: [950, 4100, 18, .32], gates: [240, 2000, 7, .35], gravity: [370, 65, 3, .46],
+  parallel: [1400, 520, 14, .3], precision: [3100, 680, 4, .08], blade: [6200, 2400, 9, .18],
+  flame: [800, 4900, 1, .41], web: [3600, 1100, 17, .14], void: [950, 80, 5, .52],
+  script: [5200, 1800, 2, .11], bloom: [490, 1700, 14, .27], haze: [4100, 600, 1, .48],
+  zero: [2400, 95, 12, .18], thread: [1800, 3600, 19, .12], disc: [2300, 730, 13, .33],
+  repel: [160, 900, 2, .17], speed: [420, 5100, 5, .14], spin: [2600, 280, 9, .37],
+  shelter: [870, 240, 7, .21], pack: [760, 150, 4, .13], bubble: [540, 2300, 16, .1],
+  magnet: [190, 1300, 10, .42]
+}
+export const sounds = {
+  ...deathSounds,
+  castSweep(out, at, { set, slot }, { hiss }) {
+    const [f0, f1, q, len] = textures[set]
+    for (let j = 0; j <= slot; j++) {
+      hiss(out, at + j * .075, { f0, f1, q, len, peak: .22 / (1 + j * .45), a: .008 })
+    }
+  },
+  // Капли дождя, два глухих шага и раскат грома.
+  calamityRain(out, at, e, { hiss }) {
+    for (const delay of [0, .037, .12, .19, .205, .29]) {
+      hiss(out, at + delay, { f0: 6200, f1: 1800, q: 4, len: .075, peak: .19 })
+    }
+  },
+  calamitySteps(out, at, e, { tone, hiss }) {
+    for (const delay of [0, .19]) {
+      tone(out, at + delay, { f0: 130, f1: 54, len: .16, peak: .32 })
+      hiss(out, at + delay, { f0: 1400, f1: 270, q: 1, len: .1, peak: .24 })
+    }
+  },
+  calamityThunder(out, at, e, { hiss, tone }) {
+    hiss(out, at, { f0: 5100, f1: 360, q: 1, len: .14, peak: .44 })
+    hiss(out, at + .07, { type: 'lowpass', f0: 480, f1: 90, len: .85, peak: .5 })
+    tone(out, at + .08, { f0: 88, f1: 32, len: .64, peak: .24, type: 'triangle' })
+  }
+}
+
+function castSound(T, key, i, t, end) {
+  if (key === 'charge') {
+    if (i === 0) T.event(t, 'sound', { kind: 'chargeTick' }).event(end, 'sound', { kind: 'chargeArm' })
+    else T.event(t, 'sound', { kind: 'chargeFuse', dur: end - t }).event(end, 'sound', { kind: 'chargeBoom', power: .45 })
+  } else if (key === 'calamity') {
+    T.event(t, 'sound', { kind: ['calamityRain', 'calamitySteps', 'calamityThunder'][i] })
+  } else {
+    T.event(t, 'sound', { kind: 'castSweep', set: key, slot: i }).event(end, 'sound', { kind: 'stamp' })
+  }
+}
 const ink = '#17111f'
 const strokes = {
   pause:'M-9 -40V-90M9 -40V-90',
@@ -68,7 +117,7 @@ for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
   scenes[id]=(S,p,t)=>{
     const {T}=S, color=TINT[key], pts=p.squares??[]
     const end=t+(i===2?520:340)
-    T.event(t,'sound',{kind:'whoosh',dur:220}).event(end,'sound',{kind:'stamp'})
+    castSound(T,key,i,t,end)
     // Чужая мина: на доске только сам ход.
     if (p.id==='charge0' && !p.own) return p.move ? S.move(p.move,end,150) : end
     const at=p.move?.from ?? pts[0]
