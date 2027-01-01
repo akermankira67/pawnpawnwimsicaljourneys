@@ -17,6 +17,13 @@ const INK = '#160E24', PALE = '#ff7d93'
 
 // Свои голоса: звёздный перелив, лязг замка прогноза и осыпающееся стекло отброшенной позиции.
 export const sounds = {
+  foreSkip(out, at, e, { tone, hiss, bell }) {
+    if (e.slot === 0) bell(out, at, 988, .34, .06)
+    for (const delay of [0, .28]) {
+      tone(out, at + delay, { f0: 260, f1: 48, len: .32, peak: .48, type: 'triangle' })
+      hiss(out, at + delay, { len: .16, peak: .25, f0: 2700, f1: 210, q: 2 })
+    }
+  },
   foreGlass(out, at, e, { bell }) {
     const n = e.n ?? 5
     for (let i = 0; i < n; i++) bell(out, at + i * .05, 1320 + ((i * 7) % 5) * 196, .55, .05)
@@ -65,7 +72,7 @@ export const scenes = {
     S.panel(t, t + 900, RED)
     const night = S.put(S.ground, 0, 0, stars(0, 0, 800, 800, 300, 9))
     T.show(night, t, t + 1040, 180, 230, .75)
-    T.event(t, 'sound', { kind: 'foreGlass', n: 6 }).event(t + 360, 'sound', { kind: 'foreShatter' })
+    T.event(t, 'sound', { kind: 'foreSkip' })
     speed(S, 400, 400, t, t + 700, 41)
     const steps = p.steps ?? [p.delta], stride = 500 / steps.length
     steps.forEach((d, j) => {

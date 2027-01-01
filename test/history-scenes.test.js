@@ -68,10 +68,21 @@ test('скачки вперёд и назад используют снимки 
     const order = reverse ? [3, 2, 1] : [1, 3]
     const end = historyJump(S, order.map(i => ({ board: Array(i).fill(null).concat('K') })), reverse)
     assert.deepEqual(seen, order)
-    assert.equal(T.events[0].kind, reverse ? 'chargeRewind' : 'foreGlass')
+    assert.equal(T.events[0].kind, reverse ? 'chargeRewind' : 'foreSkip')
+    assert.equal(T.events.length, 1)
+    if (!reverse) assert.equal(end, 840)
     assert.ok([...T.tracks.values()].some(p => reverse ? p.rotate : p.translate))
     for (const props of T.tracks.values()) for (const keys of Object.values(props)) {
       assert.ok(keys.every((k, i) => k.t <= end && (!i || keys[i - 1].t <= k.t)))
     }
+  }
+})
+
+test('King Crimson: один звук пропуска времени на каждое умение', () => {
+  for (const id of ['foresight0', 'foresight1', 'foresight2']) {
+    const T = new Time()
+    const delta = { moved: [], gone: [], back: [] }
+    SCENES[id]({ T, put: () => ({}), panel() {} }, { id, delta }, 100)
+    assert.deepEqual(T.events.filter(e => e.type === 'sound').map(e => [e.kind, e.t]), [['foreSkip', 100]])
   }
 })
