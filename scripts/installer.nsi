@@ -1,7 +1,7 @@
 ﻿; Установщик для сборки на Linux (npm run dist:linux). Права администратора не нужны.
 Unicode true
 !cd ".."
-!define VERSION "0.5.3"
+!define VERSION "0.5.4"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PawnPawnWhimsicalJourneys"
 Name "PawnPawn Whimsical Journeys"
 OutFile "release\PawnPawn-Whimsical-Journeys-Setup-${VERSION}.exe"
