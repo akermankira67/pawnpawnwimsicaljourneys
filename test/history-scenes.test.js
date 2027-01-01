@@ -1,0 +1,77 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createMatch, play } from '../src/core/match.js'
+import { stopsBetween } from '../src/ui/history.js'
+import { plan } from '../src/ui/vfx-plan.js'
+import { SCENES } from '../src/ui/scenes/index.js'
+import { Time } from '../src/ui/vfx-scenes.js'
+
+test('ускорение сохраняет положение ключевых кадров и синхронизирует звук', () => {
+  for (const rate of [1, 2]) {
+    const time = new Time()
+    const el = { animate(frames, opts) {
+      assert.equal(opts.duration, 1200 / rate)
+      assert.equal(frames[1].offset, .25)
+      return { pause() {} }
+    } }
+    time.to(el, 'opacity', 0, 300, 0)
+    time.event(300, 'sound', { kind: 'swish', dur: 100 })
+    time.build(1200, rate)
+    assert.equal(time.end, 1200 / rate)
+    assert.equal(time.events[0].t, 300 / rate)
+    assert.equal(time.events[0].dur, 100 / rate)
+  }
+})
+
+test('быстрый показ сохраняет сцену и все шаги коня, включая возврат', () => {
+  const m = createMatch(null, { sets: { w: 'pause', b: 'speed' }, unlock: true })
+  const rec = play(m, { p: 2, k: ['b1c3', 'c3b1', 'b1a3'] }, 0)
+  const opts = { before: m.states[0], after: m.states[1], rec, viewer: 'w' }
+  const [p] = plan({ ...opts, historyStops: stopsBetween(m, 0, 1) })
+  assert.equal(p.id, 'pause2')
+  const moves = [], T = new Time()
+  SCENES[p.id]({ T, c: s => [s % 8 * 100, Math.floor(s / 8) * 100], put: () => ({}),
+    slide: (id, to, start, end) => moves.push({ id, to, start, end }) }, p, 0)
+  assert.deepEqual(moves.map(x => x.to), [18, 1, 16])
+  assert.ok(moves.every((x, i) => x.id === opts.before.pos.at[1] && (!i || x.start >= moves[i - 1].end)))
+  assert.ok(T.events.some(e => e.kind === 'castSweep'))
+  assert.equal(plan(opts)[0].steps, undefined)
+})
+
+test('взятие остаётся на своём шаге серии', () => {
+  const m = createMatch(null, { sets: { w: 'pause', b: 'speed' }, unlock: true })
+  const rec = play(m, { p: 2, k: ['b1c3', 'c3d5', 'd5e7'] }, 0)
+  const [p] = plan({ before: m.states[0], after: m.states[1], rec, viewer: 'b', historyStops: stopsBetween(m, 0, 1) })
+  assert.deepEqual(p.steps.map(x => x.gone.length), [0, 0, 1])
+  assert.deepEqual(p.smash, [[m.states[0].pos.at[52]]])
+})
+
+import { historyJump } from '../src/ui/history-jump.js'
+
+test('обратный шаг разворачивает кадры и переносит звук на зеркальный интервал', () => {
+  const T = new Time()
+  const el = { animate(frames, opts) {
+    assert.equal(opts.direction, 'reverse')
+    assert.equal(opts.duration, 600)
+    return { pause() {} }
+  } }
+  T.to(el, 'opacity', 0, 300, 0).event(200, 'sound', { dur: 100 })
+  T.build(1200, 2, true)
+  assert.equal(T.events[0].t, 450)
+  assert.equal(T.events[0].dur, 50)
+})
+
+test('скачки вперёд и назад используют снимки в порядке просмотра', () => {
+  for (const reverse of [false, true]) {
+    const T = new Time(), seen = []
+    const S = { T, sheet(men) { seen.push(men[0].sq); return '<use/>' }, put: () => ({}) }
+    const order = reverse ? [3, 2, 1] : [1, 3]
+    const end = historyJump(S, order.map(i => ({ board: Array(i).fill(null).concat('K') })), reverse)
+    assert.deepEqual(seen, order)
+    assert.equal(T.events[0].kind, reverse ? 'chargeRewind' : 'foreGlass')
+    assert.ok([...T.tracks.values()].some(p => reverse ? p.rotate : p.translate))
+    for (const props of T.tracks.values()) for (const keys of Object.values(props)) {
+      assert.ok(keys.every((k, i) => k.t <= end && (!i || keys[i - 1].t <= k.t)))
+    }
+  }
+})

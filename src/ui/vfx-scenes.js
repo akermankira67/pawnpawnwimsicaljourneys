@@ -84,14 +84,20 @@ export class Time {
     if (t1 !== null) fo ? this.to(el, 'opacity', t1 - fo, t1, 0) : this.at(el, 'opacity', t1, 0)
     return this
   }
-  build(total) {
-    this.end = total
+  build(total, rate = 1, reverse = false) {
+    // Смещения кадров остаются относительными, а звук и перемотка идут по реальному времени.
+    this.end = total / rate
+    if (reverse || rate !== 1) for (const e of this.events) {
+      if (reverse) e.t = Math.max(0, total - e.t - (e.dur ?? 0))
+      e.t /= rate
+      if (e.dur !== undefined) e.dur /= rate
+    }
     for (const [el, props] of this.tracks) {
       for (const [prop, keys] of Object.entries(props)) {
         const frames = keys.map(k => ({ offset: Math.min(1, k.t / total), [prop]: k.v, easing: k.ease ?? 'linear' }))
         if (frames[0].offset > 0) frames.unshift({ ...frames[0], offset: 0 })
         if (frames.at(-1).offset < 1) frames.push({ ...frames.at(-1), offset: 1 })
-        const a = el.animate(frames, { duration: total, fill: 'both' })
+        const a = el.animate(frames, { duration: this.end, fill: 'both', direction: reverse ? 'reverse' : 'normal' })
         a.pause()
         this.anims.push(a)
       }

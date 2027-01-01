@@ -127,27 +127,10 @@ for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
       '<g transform="translate(-24 -24) scale(2)" fill="none" stroke="'+color+'" stroke-width="1.8">'+glyph+'</g>')
     T.show(seal,t,end,65,100)
     T.at(seal,'scale',0,'1.4').to(seal,'scale',t,t+190,'.85',OUT)
-    const {moved,gone,back}=p.delta
-    // Клетки фигур, которые гибнут своей постановкой: пришедший туда боец ждёт рядом и входит после гибели.
-    const doomed=new Set(p.death?gone.map(m=>m.sq):[])
-    // Общая метка времени для всех участников массового сдвига.
-    for (const m of moved) {
-      const [a,b]=S.c(m.from), [u,v]=S.c(m.to)
-      const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+color+'" stroke-width="9" stroke-dasharray="16 7"'))
-      T.show(trail,end-200,end+180,60,130)
-      if (doomed.has(m.to)) {
-        const man=S.raise(m.id), l=Math.hypot(u-a,v-b)||1, k=Math.min(80,l*.62)
-        S.mute(man.sq,end-200)
-        T.event(end-200,'sound',{kind:'swish',dur:200})
-        T.to(man.root,'translate',end-200,end,px(u-50-(u-a)/l*k,v-50-(v-b)/l*k),SOFT)
-        S.slide(m.id,m.to,end+1,end+70)
-      } else S.slide(m.id,m.to,end-200,end)
-      if (m.as!==m.ch) S.turn(m.id,m.as,end)
-    }
-    // Снятые умением гибнут по смыслу умения (p.death) или под градом ударов; вернувшиеся встают уже после этого.
-    if (p.smash) S.smash(p.smash[0],end)
-    for (const m of gone) S.off(m.id,end+1)
-    for (const m of back) materialize(S,m,end+1)
+    const steps = p.steps ?? [p.delta]
+    const stride = (end - t) / steps.length
+    steps.forEach((delta, j) => playDelta(S, p, delta, t + (j + 1) * stride, Math.min(200, stride * .85), color))
+    const doomed = new Set(p.death ? p.delta.gone.map(m => m.sq) : [])
     // Узор на клетках; на клетках гибнущих фигур его нет — их гибель показывает сама постановка.
     const bare=new Set([...doomed,...(p.doom??[]).map(x=>x.twin)])
     pts.filter(s=>!bare.has(s)).forEach((s,j)=>trace(S,key,i,s,end-250+Math.min(j,5)*16))
@@ -185,4 +168,29 @@ scenes.aftermath=(S,p,t)=>{
     S.off(m.id,t+700)
   })
   return t+760
+}
+
+function playDelta(S, p, { moved, gone, back }, end, span, color) {
+  const { T } = S
+  // Клетки фигур, которые гибнут своей постановкой: пришедший туда боец ждёт рядом и входит после гибели.
+  const doomed=new Set(p.death?gone.map(m=>m.sq):[])
+  // Общая метка времени для всех участников массового сдвига.
+  for (const m of moved) {
+    const [a,b]=S.c(m.from), [u,v]=S.c(m.to)
+    const trail=S.put(S.trail,a,b,shape('M0 0L'+(u-a)+' '+(v-b),'stroke="'+color+'" stroke-width="9" stroke-dasharray="16 7"'))
+    T.show(trail,end-span,end+180,60,130)
+    if (doomed.has(m.to)) {
+      const man=S.raise(m.id), l=Math.hypot(u-a,v-b)||1, k=Math.min(80,l*.62)
+      S.mute(man.sq,end-span)
+      T.event(end-span,'sound',{kind:'swish',dur:span})
+      T.to(man.root,'translate',end-span,end,px(u-50-(u-a)/l*k,v-50-(v-b)/l*k),SOFT)
+      S.slide(m.id,m.to,end+1,end+70)
+    } else S.slide(m.id,m.to,end-span,end)
+    if (m.as!==m.ch) S.turn(m.id,m.as,end)
+  }
+  // Снятые умением гибнут по смыслу умения (p.death) или под градом ударов; вернувшиеся встают уже после этого.
+  const victims = p.smash?.find(ids => gone.some(m => ids.includes(m.id)))
+  if (victims) S.smash(victims,end)
+  for (const m of gone) S.off(m.id,end+1)
+  for (const m of back) materialize(S,m,end+1)
 }

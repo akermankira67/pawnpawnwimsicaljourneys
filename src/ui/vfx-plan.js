@@ -235,13 +235,22 @@ function afterOf(B, A, m) {
   return f ? AFTER[String(f.kind).split('.')[0]] : 'fade'
 }
 
-export function plan({ before: S, after, rec, viewer }) {
+export function plan({ before: S, after, rec, viewer, historyStops }) {
   const act = rec?.act, c = rec?.c
   if (!S?.pos || !after?.pos || !act || !c) return []
   const list = [], rival = other(viewer), set = after.sets[c] ?? S.sets[c]
   // Первое применение раскрыло набор соперника: блик на его карточке идёт перед всем остальным.
-  if (hidden(S, rival) && !hidden(after, rival)) return [{ id: 'reveal', c: rival, set: after.sets[rival] }, ...story({ S, after, viewer, act, c, list, set })]
-  return story({ S, after, viewer, act, c, list, set })
+  const scenes = story({ S, after, viewer, act, c, list, set })
+  // Отдельный обычный ход и проход через ворота уже поставлены своими сценами.
+  const power = scenes.find(p => p.delta)
+  if (historyStops?.length && power && !power.move && !scenes.some(p => p.id === 'gatePass')) {
+    const path = [S.pos, ...historyStops, after.pos]
+    power.steps = path.slice(1).map((pos, i) => diff(path[i], pos))
+    const groups = power.steps.map(step => step.gone.map(m => m.id).filter(id => power.kill?.includes(id)))
+    power.smash = groups.filter(ids => ids.length)
+  }
+  if (hidden(S, rival) && !hidden(after, rival)) return [{ id: 'reveal', c: rival, set: after.sets[rival] }, ...scenes]
+  return scenes
 }
 
 function story({ S, after, viewer, act, c, list, set }) {

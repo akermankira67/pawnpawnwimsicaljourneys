@@ -4,6 +4,7 @@ import { plan, menOf, timeline, introOf, sceneTime, DUR } from './vfx-plan.js'
 import { Time, Stage, Card, outline, unmark, note, readMs } from './vfx-scenes.js'
 import { SCENES, SOUNDS, wordsOf } from './scenes/index.js'
 import { windup, afterglow, setOf } from './vfx-loud.js'
+import { historyJump } from './history-jump.js'
 import { sfx } from './sfx.js'
 
 for (const [name, fn] of Object.entries(SOUNDS)) sfx.register(name, fn)
@@ -95,12 +96,12 @@ class Run {
     shake(T, total)
     return Math.max(1, total)
   }
-  play(total) {
-    this.total = total
-    this.time.build(total)
+  play(total, rate = 1, reverse = false) {
+    this.time.build(total, rate, reverse)
+    this.total = this.time.end
     this.time.start()
     this.sound(0)
-    this.wait(total)
+    this.wait(this.total)
     this.t0 = performance.now()
     // lock — режим «пауза»: нажатие не пропускает сцену, пока стоят часы.
     this.stop = e => { if (!bare(e) && !(this.lock && this.at() < this.lock - 1)) this.finish() }
@@ -150,14 +151,20 @@ export const vfx = {
     run?.finish()
     const r = new Run(o.settle)
     try {
+      if (o.jump) {
+        if (calm() || document.hidden || !seen(o.board.el)) { r.finish(); return r.promise }
+        run = r
+        r.play(historyJump(r.stage(o.board, []), o.jump, o.reverse))
+        return r.promise
+      }
       const list = plan(o).filter(p => p.id !== 'reveal' || seen(o.badge))
       const lines = wordsOf(list)
       // Место для таблички считаем после settle: доска уже стоит в итоге и своего размера.
-      if (lines.length) r.say = () => { if (seen(o.board.el)) linger(note(o.board, lines, list, menOf(o.after), toAct(o.after)), o.board, readMs(lines)) }
+      if (!o.reverse && lines.length) r.say = () => { if (seen(o.board.el)) linger(note(o.board, lines, list, menOf(o.after), toAct(o.after)), o.board, readMs(lines)) }
       if (!list.length || document.hidden || !o.board.el.isConnected) { r.finish(true); return r.promise }
       run = r
       if (o.lock) r.lock = sceneTime(o)
-      r.play(r.build(o, list))
+      r.play(r.build(o, list), o.historyStops && !calm() && !o.lock ? 2 : 1, o.reverse)
       if (frozen) r.pause()
     } catch (e) {
       console.error('Эффект не показан', e)
@@ -217,3 +224,4 @@ function shake(T, total) {
   }
 }
 export default vfx
+

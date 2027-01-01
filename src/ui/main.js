@@ -700,14 +700,24 @@ function holding() {
   game.held = on
   if (!on) refresh(false)
 }
-function go(p, withScene = false) {
+function go(p) {
   if (locked()) return
   finishShow()
   const n = game.match().moves.length, from = viewPly ?? n, to = Math.max(0, Math.min(p, n))
   const stops = game.power && !still.matches ? stopsBetween(game.match(), from, to) : []
-  if (!stops.length && withScene && to > from && game.power && hasScene(to)) return replay(to)
+  const distance = Math.abs(to - from), reverse = to < from
+  if (game.power && distance === 1 && hasScene(Math.max(from, to))) {
+    // План всегда строится в прямом порядке. Назад проигрываем готовую шкалу.
+    return replay(Math.max(from, to), false, { historyStops: reverse ? stops.reverse() : stops, reverse })
+  }
   viewPly = to === n ? null : to
   board.selected = null
+  if (distance > 1 && !still.matches && !prefs.calm) {
+    const count = reverse ? Math.min(distance, 6) : 1
+    const jump = Array.from({ length: count + 1 }, (_, i) => game.match().states[Math.round(from + (to - from) * i / count)])
+    run({}, null, false, false, { jump, reverse })
+    return refresh(false)
+  }
   if (stops.length) {
     // Если открыт черновик, начинаем с записанного положения, не затрагивая выбор игрока.
     if (scene?.mode !== 'idle') {
@@ -718,9 +728,9 @@ function go(p, withScene = false) {
     return playSteps(stops)
   }
   // Через несколько очередей прямой путь между позициями не соответствует ходу.
-  refresh(Math.abs(to - from) === 1)
+  refresh(distance === 1)
 }
-const step = d => go((viewPly ?? game.match().moves.length) + d, d === 1)
+const step = d => go((viewPly ?? game.match().moves.length) + d)
 
 // Панель сразу показывает выбранную очередь. Любой ввод завершает показ, как и для сцен.
 function playSteps(stops) {
@@ -916,15 +926,16 @@ function perform(me) {
   return run(cast, me, true, game.match().scenes === 'pause')
 }
 // Повтор записи номер ply: черновик текущей очереди при этом не теряется.
-function replay(ply, lock = false) {
+function replay(ply, lock = false, history) {
   const me = viewer(), cast = castOf(ply, me)
-  viewPly = ply >= game.match().moves.length ? null : ply
+  const target = history?.reverse ? ply - 1 : ply
+  viewPly = target >= game.match().moves.length ? null : target
   board.selected = null
   // После шторки режим паузы доигрывает ход соперника целиком, повтор из истории можно пропустить.
-  if (cast.list.length) { drawBefore(cast, me); run(cast, me, false, lock && left() > 0) }
+  if (cast.list.length) { drawBefore(cast, me); run(cast, me, false, lock && left() > 0, history) }
   refresh(false)
 }
-function run({ before, after, rec }, me, live, lock = false) {
+function run({ before, after, rec }, me, live, lock = false, history) {
   // Повтор из истории без связи не ждёт её: он ничего не решает в партии.
   if (!live) vfx.default.resume()
   const own = game, mark = show = { live, lock }, shown = new Promise(done => {
@@ -933,11 +944,11 @@ function run({ before, after, rec }, me, live, lock = false) {
       const rest = held
       show = held = null
       // Панель уже показывает новое. Пересобирать её нельзя: нажатие, которое прервало сцену, потеряло бы свою кнопку.
-      if (game === own) { if (rest) { drawBoards(...rest, false); if (live && own.match().result) notice() } else refresh(false) }
+      if (game === own) { if (rest) { drawBoards(...rest, false); if (live && own.match().result) notice() } else if (own.power) refresh(false) }
       done()
     }
   })
-  Promise.resolve().then(() => show === mark && vfx.play({ before, after, rec, viewer: me, board, boardB, badge: ui.badges[rec.c]?.isConnected ? ui.badges[rec.c] : null, settle: mark.settle, lock }))
+  Promise.resolve().then(() => show === mark && vfx.play({ before, after, rec, ...history, viewer: me, board, boardB, badge: rec && ui.badges[rec.c]?.isConnected ? ui.badges[rec.c] : null, settle: mark.settle, lock }))
     .catch(e => console.warn('Сцена прервана', e)).then(mark.settle)
   return shown
 }
