@@ -70,7 +70,10 @@ export default {
         if (t < 0 || ctx.q.pc[f.pid].fate) return
         const near = own(ctx.q, ctx.c).filter(x => attacks(ctx.q, x.s, t))
           .sort((a, b) => gap(a.s, t) - gap(b.s, t) || fileOf(a.s) - fileOf(b.s) || rankOf(a.s) - rankOf(b.s))
-        for (const x of near) if (smite(ctx, x.id, f.pid)) break
+        for (const x of near) if (smite(ctx, x.id, f.pid)) {
+          ctx.events.push(`Преследование: атака на ${name(t)} — потеря на ${name(x.s)}`)
+          break
+        }
       }
     }
   },

@@ -1,8 +1,9 @@
+import { name } from '../../core/chess.js'
 // Общая сцена умения для всех наборов: печать набора, следы сдвигов, возвращения и снятия, узор на затронутых клетках,
 // затем обычный ход очереди, если он есть. Локальные рисунки поверх общей шкалы: орбиты, штрихи, волны, нити и частицы.
 import { SETS } from '../../core/sets.js'
 import { circle, shape, star, tone, px, HIT, OUT, SOFT, TINT } from '../vfx-scenes.js'
-import { setIcon } from '../power-icons.js'
+import { powerIcon } from '../power-icons.js'
 import { doom, sounds as deathSounds } from './deaths.js'
 
 export const scenes = {}, dur = { loud:{}, full:{} }, words = {}
@@ -72,7 +73,7 @@ for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
     if (p.id==='charge0' && !p.own) return p.move ? S.move(p.move,end,150) : end
     const at=p.move?.from ?? pts[0]
     const [x,y]=at===undefined ? [400,400] : S.c(at)
-    const glyph=setIcon(key).replace(/^<svg[^>]*>|<\/svg>$/g,'')
+    const glyph=powerIcon(key,i).replace(/^<svg[^>]*>|<\/svg>$/g,'')
     const seal=S.put(S.air,x,y,circle(34,'fill="'+ink+'" stroke="'+color+'" stroke-width="4"')+
       '<g transform="translate(-24 -24) scale(2)" fill="none" stroke="'+color+'" stroke-width="1.8">'+glyph+'</g>')
     T.show(seal,t,end,65,100)
@@ -113,6 +114,7 @@ function materialize(S,m,t) {
   S.on(m.id,t)
   S.T.at(man.body,'scale',t,'.1 .1').to(man.body,'scale',t,t+190,'1 1',OUT)
 }
+words.aftermath = p => p.gone.filter(m => m.source !== undefined).map(m => `Преследование: ${name(m.source)} → ${name(m.sq)}`)
 dur.loud.aftermath=1650
 dur.full.aftermath=960
 scenes.aftermath=(S,p,t)=>{
@@ -124,7 +126,11 @@ scenes.aftermath=(S,p,t)=>{
   // Гибель от метки после хода — по набору метки (m.death из плана), в своё время сцены, без вставки.
   const {T}=S, a=T.map(t+160), b=T.map(t+640)
   p.gone.forEach((m,i)=>{
-    trace(S,'haze',1,m.sq,t+100)
+    if (m.source !== undefined) {
+      trace(S,'calamity',1,m.source,t)
+      S.streak(m.source,m.sq,t+110,t+610,TINT.calamity,15)
+      T.show(S.put(S.trail,...S.c(m.sq),circle(45,'fill="none" stroke="'+TINT.calamity+'" stroke-width="7"')),t+140,t+730,50,120)
+    } else trace(S,'haze',1,m.sq,t+100)
     const man=S.men.get(m.id)
     if (man) doom(S,[{ style:m.death??'fade', man }],a+i*40,b-a-i*40,{ mode:T.mode, set:SET_OF[m.death]??'haze' })
     S.off(m.id,t+700)

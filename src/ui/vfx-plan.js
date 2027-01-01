@@ -337,7 +337,13 @@ function story({ S, after, viewer, act, c, list, set }) {
       const p = after.pos.pc[m.id]
       return p.fate && p.fate !== 'hidden' && p.lost?.cause !== 'capture' && !(act.x === 1 && hit && m.id === hit.id)
     })
-    if (back.length || gone.length) list.push({ id: 'aftermath', c, back, gone: gone.map(m => ({ ...m, death: afterOf(S.pos, after.pos, m) })) })
+    if (back.length || gone.length) list.push({ id: 'aftermath', c, back, gone: gone.map(m => {
+      const lost = after.pos.pc[m.id].lost
+      const source = lost?.by && S.pos.fx.some(f => f.kind === 'calamity.chase' && f.pid === lost.by && f.of === c)
+        ? after.pos.at.indexOf(lost.by) : -1
+      if (source >= 0 && lost.cause === 'power') return { ...m, sq: lost.sq, source, death: 'bolt' }
+      return { ...m, death: afterOf(S.pos, after.pos, m) }
+    }) })
   }
   // Обычный ход виден сам по себе, если показывать больше нечего.
   if (move && list.length && act.m !== undefined && !list.some(x => x.move)) list[0].move = move

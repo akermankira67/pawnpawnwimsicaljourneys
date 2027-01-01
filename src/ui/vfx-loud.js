@@ -57,15 +57,6 @@ export function windup(S, p, t0, t1, { mode, card, star: big }) {
     T.show(el, s0, t1, 80, 40)
     T.at(el, 'translate', 0, px(...polar(r, a))).to(el, 'translate', s0, t1, px(...polar(14, a)), 'ease-in').at(el, 'scale', 0, '1.4 1.4').to(el, 'scale', s0, t1, '.4 .4')
   }
-  // Звёздное умение: чёрные полосы кадра сверху и снизу.
-  if (big) {
-    out.bars = [0, 1].map(i => {
-      const el = S.put(S.air, 0, i ? 800 : 0, `<rect x="0" y="${i ? -30 : 0}" width="800" height="30" fill="${INK}"/><rect x="0" y="${i ? -34 : 28}" width="800" height="6" fill="${tint}"/>`)
-      T.show(el, t0, null)
-      T.at(el, 'translate', 0, px(0, i ? 40 : -40)).to(el, 'translate', t0, t0 + Math.min(300, len * .4), px(0, 0), OUT)
-      return el
-    })
-  }
   // Фигура в точке действия приседает перед рывком.
   const man = [...S.men.values()].find(m => { const [x, y] = S.c(m.sq); return Math.abs(x - f[0]) < 1 && Math.abs(y - f[1]) < 1 }) ?? (p.from !== undefined ? [...S.men.values()].find(m => m.sq === p.from) : null)
   if (man) T.to(man.body, 'scale', t0 + len * .3, t1 - 30, '1.08 .9', 'ease-in').to(man.body, 'scale', t1 - 30, t1, '1 1', HIT)
@@ -75,11 +66,10 @@ export function windup(S, p, t0, t1, { mode, card, star: big }) {
 // ---------- хвост ----------
 export function afterglow(S, p, t0, t1, { mode, held = {} }) {
   const { T } = S, tint = tintOf(p), f = focusOf(S, p), len = Math.max(0, t1 - t0), d = dice(ids + 41), loud = mode === 'loud', set = setOf(p)
-  if (len < 40) { for (const el of [held.veil, ...(held.bars ?? [])]) if (el) T.at(el, 'opacity', t1, 0); return }
+  if (len < 40) { if (held.veil) T.at(held.veil, 'opacity', t1, 0); return }
   T.event(t0, 'sound', { kind: 'tail', dur: Math.min(len, 1400), set })
   const fade = Math.min(450, len * .6)
   if (held.veil) T.to(held.veil, 'opacity', t0, t0 + fade, 0)
-  for (const [i, el] of (held.bars ?? []).entries()) T.to(el, 'translate', t1 - fade, t1, px(0, i ? 40 : -40), 'ease-in').at(el, 'opacity', t1, 0)
   if (!f) return
   const at = inside(f, 40)
   // Ударные волны расходятся и гаснут.
