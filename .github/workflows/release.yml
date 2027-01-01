@@ -1,4 +1,4 @@
-# Однократная сборка снимка main для 0.5.3 при создании ветки выпуска.
+# Однократная сборка версии 0.5.3 из e5b7ba0.
 name: Выпуск для Windows и Android
 on:
   push:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   windows:
     name: Установщик для Windows
-    if: github.event.created
+    if: github.event.before == '5e6ad16f63896ffe68837963d2877808e57a0b3f'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
 
   android:
     name: APK для Android
-    if: github.event.created
+    if: github.event.before == '5e6ad16f63896ffe68837963d2877808e57a0b3f'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
