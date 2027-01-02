@@ -22,6 +22,9 @@ export const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 
 const turns = n => plural(n, 'ход', 'хода', 'ходов')
 const pic = (html, cls = '') => h('span', { class: 'pw-ic ' + cls, html })
 const mark = d => h('span', { class: 'pw-mark', html: `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="${d}"/></svg>` })
+const starIcon = () => h('i', { class: 'pw-star', role: 'img', 'aria-label': 'Звёздное умение',
+  html: '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 1l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4L.8 7.7l6.4-.9Z"/></svg>' })
+export const powerName = p => h('b', {}, p.star && starIcon(), p.name)
 const LOCK = 'M2.5 5.5h7V11h-7zM4 5.5V3.5a2 2 0 0 1 4 0v2', CHECK = 'M2 6.5L5 9.5L10 3', CLOCK = 'M6 1.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M6 3.5V6l1.7 1.2', CROSS = 'M3 3l6 6M9 3l-6 6'
 const text = (label, onclick, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick }, h('span', {}, label))
 
@@ -30,7 +33,7 @@ function powersOf(key) {
   return h('ul', { class: 'pw-list' }, SETS[key].powers.map((p, i) => h('li', {},
     pic(powerIcon(key, i)),
     h('div', {},
-      h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
+      h('p', { class: 'pw-t' }, powerName(p), h('span', {}, KIND[p.kind])),
       h('p', { class: 'pw-cd' }, p.star ? STAR : 'снова через ' + turns(p.cd)),
       h('p', {}, p.text)))))
 }
@@ -102,18 +105,18 @@ export function powerBar({ set, status = [], active = null, disabled = false, on
   bar.append(...SETS[set].powers.map((p, i) => {
     const st = stateOf(p, status[i]), on = active === i, can = on || (!disabled && !!status[i]?.ready)
     const tip = h('div', { class: 'pw-tip' + (i ? i === 2 ? ' at3' : ' at2' : ''), 'aria-hidden': 'true' },
-      h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
+      h('p', { class: 'pw-t' }, powerName(p), h('span', {}, KIND[p.kind])),
       h('p', {}, p.text),
       st.long && h('p', { class: 'pw-why' }, st.long))
     const slot = h('div', { class: 'pw-slot' })
     const b = h('button', {
       type: 'button', class: `pw-b is-${st.k}${on ? ' on' : ''}`, 'data-state': st.k, 'aria-pressed': String(on), 'aria-disabled': can ? null : 'true',
-      'aria-label': `${p.name}${st.short ? ', ' + (st.k === 'shut' ? 'закрыто, откроется ' : '') + st.short : ''}`, 'aria-description': `${p.text} ${st.long}`,
+      'aria-label': `${p.name}${p.star ? ', звёздное умение' : ''}${st.short ? ', ' + (st.k === 'shut' ? 'закрыто, откроется ' : '') + st.short : ''}`, 'aria-description': `${p.text} ${st.long}`,
       // Недоступная кнопка остаётся в обходе с клавиатуры и по нажатию объясняет причину.
       onclick: () => { if (can) onStart?.(i); else slot.classList.toggle('show') },
       onblur: () => slot.classList.remove('show')
     },
-      h('span', { class: 'pw-top' }, pic(powerIcon(set, i)), st.ic && mark(st.ic)),
+      h('span', { class: 'pw-top' }, pic(powerIcon(set, i)), p.star && starIcon(), st.ic && mark(st.ic)),
       h('b', { class: p.name.length > 12 && !p.name.includes(' ') ? 'long' : '' }, p.name),
       h('span', { class: 'pw-st' }, h('span', {}, st.short), st.part !== undefined && h('span', { class: 'pw-bar' }, h('i', { style: `width:${Math.min(100, st.part * 100)}%` }))))
     slot.append(b, tip)

@@ -13,7 +13,7 @@ import { openingName } from '../core/openings.js'
 import { Session, ABANDON_MS, randomSet } from '../net/session.js'
 import { Channel, Lobby, newCode, newIdentity, normalizeCode, validCode, prettyCode, relaysOnline } from '../net/p2p.js'
 import { Flow, veil, mask, eventsOf, recentEvents, effectsFor, pastFor, differ, dest, starsOf } from './power-flow.js'
-import { setPicker, setBadge, powerBar, draftBar, effectsList, ribbon, curtain, setsDialog, plural, KIND, STAR } from './power-view.js'
+import { setPicker, setBadge, powerName, powerBar, draftBar, effectsList, ribbon, curtain, setsDialog, plural, KIND, STAR } from './power-view.js'
 import { powerIcon } from './power-icons.js'
 import { plan, sceneTime } from './vfx-plan.js'
 import { createBot } from '../core/bot.js'
@@ -1147,7 +1147,7 @@ function powerPanel(m, S, me, can, effects) {
       const { c, set, i, power } = ability
       box.push(h('ul', { class: 'pw-list', 'aria-label': 'Использованное умение' },
         h('li', {}, h('span', { class: 'pw-ic', html: powerIcon(set, i) }),
-          h('div', {}, h('p', { class: 'pw-t' }, h('b', {}, power.name), h('span', {}, KIND[power.kind])),
+          h('div', {}, h('p', { class: 'pw-t' }, powerName(power), h('span', {}, KIND[power.kind])),
             h('p', { class: 'pw-cd' }, SIDE[c] + ' · ' + SETS[set].name),
             h('p', {}, power.text)))))
     }
@@ -1266,7 +1266,7 @@ function pickCards() {
 function setCard(key) {
   return [h('p', { class: 'big' }, `Ваш набор: ${SETS[key].name}`), h('p', { class: 'hint' }, SETS[key].about),
     h('ul', { class: 'pw-list' }, SETS[key].powers.map((p, i) => h('li', {}, h('span', { class: 'pw-ic', html: powerIcon(key, i) }), h('div', {},
-      h('p', { class: 'pw-t' }, h('b', {}, p.name), h('span', {}, KIND[p.kind])),
+      h('p', { class: 'pw-t' }, powerName(p), h('span', {}, KIND[p.kind])),
       h('p', { class: 'pw-cd' }, p.star ? STAR : 'снова через ' + plural(p.cd, 'ход', 'хода', 'ходов')),
       h('p', {}, p.text)))))]
 }
