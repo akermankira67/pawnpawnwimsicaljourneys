@@ -49,13 +49,18 @@ test('Локальные наборы звуков', async t => {
   await restored.ready
   assert.equal(restored.active, 'Один')
   const bus = {}
-  const source = { connect(out) { this.out = out }, start(at) { this.at = at } }
+  const source = { playbackRate: { value: 1 }, connect(out) { this.out = out }, start(at) { this.at = at } }
   const ctx = { createBufferSource: () => source }
   assert.equal(restored.playSample('check', ctx, bus, 1), false)
   assert.equal(restored.playSample('slam', ctx, bus, 3.2), true)
   assert.equal(source.buffer.duration, 2)
   assert.equal(source.out, bus)
   assert.equal(source.at, 3.2)
+  assert.equal(restored.playSample('slam', ctx, bus, 1, { fit: true, dur: 1000 }), true)
+  assert.equal(source.playbackRate.value, 2)
+  assert.equal(restored.playSample('slam', ctx, bus, 1, { pitch: 1.4 }), true)
+  assert.equal(source.playbackRate.value, 1.4)
+
   await restored.selectPack('', null, true)
   assert.deepEqual(await restored.names(), ['Два'])
   assert.equal(restored.playSample('move', ctx, bus, 1), false)
@@ -72,10 +77,10 @@ test('Локальные наборы звуков', async t => {
   assert.equal(classic.playSample('slam', ctx, bus, 1), true)
 })
 
-test('Stand Rush Dark: в сборку попадают 37 звуков сцен', async () => {
+test('Stand Rush Dark: в сборку попадают 38 звуков сцен', async () => {
   const { standRushDefine } = await import('../scripts/stand-rush.mjs')
   const bank = JSON.parse((await standRushDefine()).STAND_RUSH_WAV)
-  const expected = 'rise whoosh swish chime tail hit punch blast slam shatter click stamp chargeFuse chargeTick chargeArm chargeBoom chargeFizzle chargeRewind foreSkip foreGlass foreLock foreShatter gateZip gateGulp parallelCloth parallelSnap parallelStitch parallelPage dieCrunch dieBurn dieSnap diePop dieSlash dieDrip dieZap dieSuck dieFade'.split(' ')
+  const expected = 'rise whoosh swish chime tail hit punch blast slam shatter click stamp chargeFuse chargeTick chargeArm chargeBoom chargeFizzle chargeRewind timeStop foreSkip foreGlass foreLock foreShatter gateZip gateGulp parallelCloth parallelSnap parallelStitch parallelPage dieCrunch dieBurn dieSnap diePop dieSlash dieDrip dieZap dieSuck dieFade'.split(' ')
   assert.deepEqual(Object.keys(bank).sort(), expected.sort())
   for (const data of Object.values(bank)) {
     const wav = Buffer.from(data, 'base64')

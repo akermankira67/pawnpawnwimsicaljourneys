@@ -5,6 +5,7 @@ import * as P from '../src/core/powers.js'
 import { sha256 } from '../src/core/sha256.js'
 import { SET_KEYS, SETS } from '../src/core/sets.js'
 import { Session, randomSet } from '../src/net/session.js'
+import { sceneTime as vfxSceneTime } from '../src/ui/vfx-plan.js'
 
 const copy = x => JSON.parse(JSON.stringify(x))
 
@@ -665,3 +666,12 @@ function randomAct(S, rnd) {
   if (!list.length) return null
   return side({ m: (hits.length && rnd(2) ? hits[rnd(hits.length)] : list[rnd(list.length)]).str })
 }
+
+
+test('Made in Heaven: получение жетонов с немедленным шагом проходит по сети', () => {
+  const w = table({ sets: ['speed', 'gravity'], scenes: 'pause', sceneTime: vfxSceneTime })
+  w.play('e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', { p: 1, k: ['gain+', 'd2d3', 'b1c3'] })
+  assert.equal(at(w.host, 'c3'), 'N')
+  assert.equal(at(w.guest, 'f3'), 'N')
+  assert.equal(w.host.match.moves.at(-1).act.k[0], 'gain+')
+})

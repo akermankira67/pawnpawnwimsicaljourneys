@@ -5,6 +5,7 @@ import { Time, Stage, Card, outline, unmark, note, readMs } from './vfx-scenes.j
 import { SCENES, SOUNDS, wordsOf } from './scenes/index.js'
 import { windup, afterglow, setOf } from './vfx-loud.js'
 import { historyJump } from './history-jump.js'
+import { stoppedTime, fastForward } from './time-effects.js'
 import { sfx } from './sfx.js'
 
 for (const [name, fn] of Object.entries(SOUNDS)) sfx.register(name, fn)
@@ -49,7 +50,7 @@ class Run {
     this.promise = new Promise(done => { this.done = done })
   }
   stage(board, men) { const s = new Stage(board, men, this.time); this.stages.push(s); return s }
-  build({ before, after, board, boardB, badge }, list) {
+  build({ before, after, board, boardB, badge, lock }, list) {
     const live = b => seen(b?.el)
     // Карточка набора соперника: блик раскрытия и щелчок его мины.
     const card = seen(badge) && list.some(p => p.id === 'reveal' || (p.id === 'charge0' && !p.own)) ? new Card(badge, this.time) : null
@@ -70,13 +71,38 @@ class Run {
       if (!before.fork) unmark(A1, before.pos, after.pos, list, half)
       return CALM
     }
+    const stopped = list.find(p => /^pause[012]$/.test(p.id) && !p.own)
+    if (stopped) {
+      const budget = timeline(list, mode).total
+      const total = lock ? budget : Math.min(budget, 2970)
+      this.time.frame()
+      stoppedTime(this.stage(board, []), menOf(before), menOf(after), total)
+      if (B && men) stoppedTime(this.stage(B, []), men, menOf(after, 'B') ?? men, total, false)
+      // Раскрытие набора остаётся на карточке. Никаких движений или ударов на доске.
+      if (card && list.some(p => p.id === 'reveal')) card.still(list, total)
+      return total
+    }
     const A = this.stage(board, menOf(before)), side = B && (men || list.some(p => p.id === 'parallel2')) ? this.stage(B, men ?? []) : null
     // Фигуру уже перетащили на место: не возвращаем её ради повтора движения.
     const dropped = board.justDropped, T = this.time, { items, total } = timeline(list, mode), k = DUR[mode].k
     T.mode = mode
     this.slack = []
-    for (const { p, t0, d, gaps } of items) {
+    let saved = 0
+    for (const { p, t0: planned, d, gaps } of items) {
+      const t0 = planned - saved
       if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
+      if (/^speed[012]$/.test(p.id)) {
+        T.frame()
+        A.item = null
+        A.lens = []
+        A.used = []
+        const e = fastForward(A, p, t0, d)
+        const left = Math.max(0, Math.round(t0 + d - e))
+        this.slack.push({ id: p.id, left })
+        // В свободном показе и истории не ждём остаток сетевого бюджета.
+        if (!lock) saved += left
+        continue
+      }
       const intro = introOf(p, mode), big = intro && p.id.endsWith('2')
       T.frame()
       const held = intro ? windup(A, p, t0, t0 + intro, { mode, card, star: big }) : {}
@@ -93,8 +119,9 @@ class Run {
       if (p.id !== 'effectEnd' && p.id !== 'reveal') afterglow(A, p, Math.min(e, t0 + d), t0 + d, { mode, held })
       else if (held.veil) T.at(held.veil, 'opacity', t0 + d, 0)
     }
-    shake(T, total)
-    return Math.max(1, total)
+    const end = Math.max(total - saved, ...items.filter(x => x.p.id === 'reveal').map(x => x.d), 1)
+    shake(T, end)
+    return end
   }
   play(total, rate = 1, reverse = false) {
     this.time.build(total, rate, reverse)

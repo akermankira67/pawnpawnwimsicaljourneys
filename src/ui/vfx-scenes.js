@@ -91,6 +91,7 @@ export class Time {
       if (reverse) e.t = Math.max(0, total - e.t - (e.dur ?? 0))
       e.t /= rate
       if (e.dur !== undefined) e.dur /= rate
+      if (e.pitch !== undefined) e.pitch *= rate
     }
     for (const [el, props] of this.tracks) {
       for (const [prop, keys] of Object.entries(props)) {

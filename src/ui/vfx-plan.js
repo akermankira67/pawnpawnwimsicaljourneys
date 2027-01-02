@@ -138,6 +138,39 @@ function power(S, after, act, c, viewer) {
   // Снятые умением с доски (укрытые не в счёт): по ним идёт град ударов.
   const kill = delta.gone.filter(m => ['captured', 'erased'].includes(after.pos.pc[m.id].fate)).map(m => m.id)
   const scene = { ...head, squares, ...(kill.length && { kill }) }
+  // Made in Heaven: промежуточные тихие шаги записаны в act.k даже в живой игре.
+  // Воссоздаём их по идентификаторам фигур, не по разнице начала и конца.
+  if (key === 'speed' && !move && moves.length > 1) {
+    const sim = new Sim(S.pos), path = [S.pos]
+    for (const str of moves.slice(0, -1)) {
+      if (!sim.move(str)) break
+      const pc = { ...S.pos.pc }
+      for (const [id, ch] of Object.entries(sim.ch)) pc[id] = { ...pc[id], t: ch.toLowerCase() }
+      path.push({ ...S.pos, at: [...sim.at], pc })
+    }
+    // Последний обычный ход может пройти через ворота. Вход — отдельная остановка.
+    const final = moves.at(-1)
+    if (final.endsWith('@')) {
+      const from = parseSq(final.slice(0, 2)), to = parseSq(final.slice(2, 4))
+      const prev = path.at(-1), at = [...prev.at]
+      if (at[from] && !at[to]) { at[to] = at[from]; at[from] = 0; path.push({ ...prev, at }) }
+    }
+    path.push(pos)
+    scene.steps = path.slice(1).map((next, i) => diff(path[i], next))
+    // Последняя фигура могла погибнуть от реакции, но её ход всё равно был.
+    const lastMove = sim.move(final), frame = scene.steps.at(-1), prev = path.at(-2)
+    if (lastMove && frame.gone.some(m => m.id === lastMove.id)) {
+      const from = prev.at.indexOf(lastMove.id), to = lastMove.exit ?? lastMove.to
+      if (from >= 0 && from !== to) frame.moved.push({ id: lastMove.id, ch: lastMove.ch, as: lastMove.promo ?? lastMove.ch, from, to })
+      if (act.x === 1 && lastMove.cap) {
+        // При взрыве обе фигуры остаются видимыми до постановки самой мины.
+        scene.speedBurst = { ...lastMove, from, to, hold: true }
+        frame.gone = frame.gone.filter(m => m.id !== lastMove.id && m.id !== lastMove.cap.id)
+      }
+    }
+
+  }
+
   // Гибель по смыслу умения: у всех, кроме «hit», вместо града ударов — своя постановка (scenes/deaths.js).
   const death = DEATH[id]
   if (kill.length && death && death !== 'hit') {
@@ -248,7 +281,7 @@ export function plan({ before: S, after, rec, viewer, historyStops }) {
   if (historyStops?.length && power?.id === 'foresight2' && power.move) {
     power.steps = historyStops.map((pos, j) => diff(historyStops[j - 1] ?? S.pos, pos))
   }
-  if (historyStops?.length && power && !power.move && !scenes.some(p => p.id === 'gatePass')) {
+  if (historyStops?.length && power && !power.id.startsWith('speed') && !power.move && !scenes.some(p => p.id === 'gatePass')) {
     const path = [S.pos, ...historyStops, after.pos]
     power.steps = path.slice(1).map((pos, i) => diff(path[i], pos))
     const groups = power.steps.map(step => step.gone.map(m => m.id).filter(id => power.kill?.includes(id)))

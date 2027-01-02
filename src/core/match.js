@@ -59,7 +59,11 @@ export function cleanAct(act) {
   if (has('p')) {
     const k = act.k
     if (![0, 1, 2].includes(act.p) || !Array.isArray(k) || k.length < 1 || k.length > 16) return null
-    for (let i = 0; i < k.length; i++) if (!isPick(k[i]) && !(i === 0 && k[0] === null && has('h'))) return null
+    for (let i = 0; i < k.length; i++) {
+      // Made in Heaven: два допустимых варианта получения и немедленной траты жетона.
+      const speedChoice = i === 0 && act.p === 1 && (k[i] === 'gain+' || k[i] === 'refill+')
+      if (!isPick(k[i]) && !speedChoice && !(i === 0 && k[0] === null && has('h'))) return null
+    }
     out.k = [...k]
     if (has('reveal')) out.reveal = { set: act.reveal.set, s: act.reveal.s }
   }

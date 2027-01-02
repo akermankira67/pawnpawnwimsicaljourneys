@@ -78,7 +78,13 @@ const VOICE = {
     hiss(out, at, { len, peak: 0.12, f0: 300, f1: 4000, q: 2.5, a: len * 0.9 })
   },
   whoosh(out, at, e) { hiss(out, at, { len: e.dur / 1000, peak: 0.28, f0: 500, f1: 2600, q: 1.2, a: e.dur / 2600 }) },
-  swish(out, at, e) { hiss(out, at, { len: Math.min(0.25, Math.max(0.06, e.dur / 1000)), peak: 0.12, f0: 900, f1: 2400, q: 1.5, a: 0.02 }) },
+  swish(out, at, e) { const pitch = e.pitch ?? 1; hiss(out, at, { len: Math.min(0.25, Math.max(0.06, e.dur / 1000)) / pitch, peak: 0.12, f0: 900 * pitch, f1: 2400 * pitch, q: 1.5, a: 0.02 }) },
+  timeStop(out, at, e) {
+    const len = (e.dur ?? 2200) / 1000
+    tone(out, at, { f0: 160, f1: 42, len: len * .92, peak: .48, type: 'triangle' })
+    hiss(out, at, { len: len * .76, peak: .22, f0: 5000, f1: 90, q: 2, a: .025 })
+    tone(out, at + len * .13, { f0: 72, f1: 28, len: len * .8, peak: .34 })
+  },
   chime(out, at, e) {
     const ns = NOTES[e.set] ?? NOTES.pause
     ns.forEach((f, i) => bell(out, at + i * (e.big ? 0.07 : 0.05), f * (e.big ? 1 : 2), e.big ? 1.4 : 0.8, 0.12))
@@ -140,7 +146,7 @@ export const sfx = {
       out.connect(master)
       for (const e of events) if (e.t >= from && VOICE[e.kind]) try {
         const at = start + (e.t - from) / 1000
-        if (!playSample(e.kind, ctx, out, at)) VOICE[e.kind](out, at, e)
+        if (!playSample(e.kind, ctx, out, at, e)) VOICE[e.kind](out, at, e)
       } catch { /* один голос не мешает остальным */ }
       // Остановка: шина глохнет за 30 мс, все запланированные голоса уходят вместе с ней.
       return { stop() { try { out.gain.setTargetAtTime(0, ctx.currentTime, 0.01); setTimeout(() => out.disconnect(), 120) } catch { /* уже отключено */ } } }

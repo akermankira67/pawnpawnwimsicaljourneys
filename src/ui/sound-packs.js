@@ -93,12 +93,14 @@ export async function selectPack(name, entries, remove = false) {
   samples = next
 }
 
-export function playSample(kind, ctx, output, at) {
+export function playSample(kind, ctx, output, at, event = {}) {
   const buffer = samples.get(kind) ?? (active === CLASSIC ? undefined : builtIn.get(kind))
   if (!buffer) return false
   try {
     const source = ctx.createBufferSource()
     source.buffer = buffer
+    if (event.fit && event.dur > 0) source.playbackRate.value = buffer.duration * 1000 / event.dur
+    else if (event.pitch) source.playbackRate.value = event.pitch
     source.connect(output)
     source.start(at)
     return true

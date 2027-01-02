@@ -5,7 +5,7 @@ import * as packs from './sound-packs.js'
 const labels = {
   move: 'Ход', capture: 'Взятие', check: 'Шах', start: 'Начало партии', end: 'Конец партии', ask: 'Запрос',
   rise: 'Нарастание', whoosh: 'Взмах', swish: 'Свист', chime: 'Звон', tail: 'Послезвучие',
-  hit: 'Удар', punch: 'Серия ударов', blast: 'Взрыв', slam: 'Грохот', shatter: 'Осколки', click: 'Щелчок', stamp: 'Печать'
+  hit: 'Удар', punch: 'Серия ударов', blast: 'Взрыв', slam: 'Грохот', shatter: 'Осколки', click: 'Щелчок', stamp: 'Печать', timeStop: 'Остановка времени'
 }
 
 export function packSettings(voices) {
