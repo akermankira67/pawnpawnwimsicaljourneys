@@ -9,16 +9,35 @@ export function historyJump(S, states, reverse) {
   if (reverse) return rewindBoard(S,sheets)
 
   // Одна лента под неподвижной маской. Меняем снимок в самой густой части мазка.
-  const end = 840, cut = 410
+  const cut = SKIP_CUT
   T.show(S.put(S.crew, 0, 0, sheets[0]), 0, cut)
   T.show(S.put(S.crew, 0, 0, sheets.at(-1)), cut, null)
+  return redSweep(S, 0)
+}
+
+const SKIP_CUT = 410
+
+// Соперник видит только результат подготовки. Обычный ход начинается после мазков.
+export function opponentSkip(S, p, t) {
+  const end = redSweep(S, t), cut = t + SKIP_CUT
+  for (const m of p.delta.gone) S.off(m.id, cut)
+  for (const m of p.delta.moved) S.jump(m.id, m.to, cut)
+  for (const m of p.delta.back) {
+    S.man(m.id, m.ch, m.sq)
+    S.on(m.id, cut)
+  }
+  return p.move ? S.move(p.move, end + 180, 280) + 100 : end
+}
+
+function redSweep(S, t) {
+  const { T } = S, end = t + 840
   const mask = S.put(S.air, 0, 0, '')
   mask.setAttribute?.('style', 'clip-path:inset(0) view-box')
   const shade = S.put(mask, 0, 0, '<rect width="800" height="800" fill="#470012"/>')
-  T.show(shade, 0, end, cut, end - cut, .66)
+  T.show(shade, t, end, SKIP_CUT, 840 - SKIP_CUT, .66)
   const brush = S.put(mask, 0, 0, smears())
-  T.at(brush, 'translate', 0, px(1110, 0)).to(brush, 'translate', 0, end, px(-1820, 0))
-  T.event(0, 'sound', { kind: 'foreSkip' })
+  T.at(brush, 'translate', t, px(1110, 0)).to(brush, 'translate', t, end, px(-1820, 0))
+  T.event(t, 'sound', { kind: 'foreSkip' })
   return end
 }
 

@@ -4,7 +4,7 @@ import { plan, menOf, timeline, introOf, sceneTime, DUR } from './vfx-plan.js'
 import { Time, Stage, Card, outline, unmark, note, readMs } from './vfx-scenes.js'
 import { SCENES, SOUNDS, wordsOf } from './scenes/index.js'
 import { windup, afterglow, setOf } from './vfx-loud.js'
-import { historyJump } from './history-jump.js'
+import { historyJump, opponentSkip } from './history-jump.js'
 import { stoppedTime, fastForward } from './time-effects.js'
 import { sfx } from './sfx.js'
 
@@ -112,12 +112,13 @@ class Run {
     for (const { p, t0: planned, d, gaps, scale } of items) {
       const t0 = planned - saved
       if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
-      if (/^speed[012]$/.test(p.id)) {
+      const skip = !p.own && /^foresight[012]$/.test(p.id)
+      if (skip || /^speed[012]$/.test(p.id)) {
         T.frame()
         A.item = null
         A.lens = []
         A.used = []
-        const e = fastForward(A, p, t0, d)
+        const e = skip ? opponentSkip(A, p, t0) : fastForward(A, p, t0, d)
         const left = Math.max(0, Math.round(t0 + d - e))
         this.slack.push({ id: p.id, left })
         // В свободном показе и истории не ждём остаток сетевого бюджета.

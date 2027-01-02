@@ -46,7 +46,7 @@ test('взятие остаётся на своём шаге серии', () => 
   assert.deepEqual(p.smash, [[m.states[0].pos.at[52]]])
 })
 
-import { historyJump } from '../src/ui/history-jump.js'
+import { historyJump, opponentSkip } from '../src/ui/history-jump.js'
 
 test('обратный шаг разворачивает кадры и переносит звук на зеркальный интервал', () => {
   const T = new Time()
@@ -84,4 +84,23 @@ test('King Crimson: один звук пропуска времени на ка�
     SCENES[id]({ T, put: () => ({}), panel() {} }, { id, delta }, 100)
     assert.deepEqual(T.events.filter(e => e.type === 'sound').map(e => [e.kind, e.t]), [['foreSkip', 100]])
   }
+})
+
+test('Стирание времени: спасение и перенос скрыты, затем виден обычный ход той же фигуры', () => {
+  const m = createMatch(null, { sets: { w: 'foresight', b: 'pause' }, unlock: true })
+  for (const a of ['e2e4','d7d5','g1f3','d5e4']) play(m, a, 0)
+  const before = m.states.at(-1)
+  const victim = before.line.at(-1).pos.at[28]
+  const act = { p: 1, k: [28, 'v' + victim, 25, 'move', 1, 19, 'd3f4'] }
+  assert.ok(play(m, act, 0)?.san)
+  const args = {before, after:m.states.at(-1), rec:m.moves.at(-1)}
+  const [p] = plan({...args, viewer:'b'})
+  assert.equal(p.own, false)
+  assert.equal(plan({...args, viewer:'w'})[0].own, true)
+  const T = new Time(), calls = []
+  const S = {T, put:()=>({}), man(){}, on:(id,t)=>calls.push([id,t]),
+    jump:(id,sq,t)=>calls.push([id,sq,t]), move:(m,t,d)=>{calls.push([m.id,m.from,m.to,t]); return t+d}}
+  opponentSkip(S,p,100)
+  assert.deepEqual(T.events.map(e=>[e.kind,e.t]), [['foreSkip',100]])
+  assert.deepEqual(calls, [[before.pos.at[1],19,510],[victim,510],[before.pos.at[1],19,29,1120]])
 })

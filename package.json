@@ -1,7 +1,7 @@
 {
   "name": "rokada",
   "productName": "PawnPawn Whimsical Journeys",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Шахматы с умениями для двоих: напрямую между компьютерами",
   "private": true,
   "type": "module",
