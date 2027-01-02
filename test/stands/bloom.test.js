@@ -26,13 +26,17 @@ test('Росток: новая пешка на своей половине, не
   assert.equal(pcOf(S, 'c4').home, s('c3'))
 })
 
-test('Росток: можно вернуть потерянную пешку', () => {
+test('Росток: сразу переходит к ходу и сохраняет потерянную пешку', () => {
   const S0 = game('4k3/8/8/8/8/8/8/4K3 w - - 0 1', { lost: [{ c: 'w', t: 'p', home: 'a2' }] })
-  assert.deepEqual(next(S0, 0, [s('b3')]).opt.map(o => o.v).sort(), ['c', 'v'])
-  const S = run(S0, { p: 0, k: [s('b3'), 'v', 'e1d1'] })
-  assert.equal(at(S, 'b3'), 'P')
-  assert.ok(!pcOf(S, 'b3').created)
-  assert.equal(pcOf(S, 'b3').home, s('a2'))
+  const pick = next(S0, 0, [s('b3')])
+  assert.ok(!pick.opt?.length)
+  assert.ok(pick.mv.some(m => m.str === 'b3b4'))
+  const S = run(S0, { p: 0, k: [s('b3'), 'b3b4'] })
+  assert.equal(at(S, 'b4'), 'P')
+  assert.ok(pcOf(S, 'b4').created)
+  assert.equal(pcOf(S, 'b4').home, s('b3'))
+  assert.ok(Object.values(S.pos.pc).some(p => p.home === s('a2') && p.fate === 'captured'))
+  assert.equal(apply(S0, {p:0, k:[s('b3'), 'v', 'e1d1']}), null)
 })
 
 test('Прививка: пешка становится потерянной фигурой', () => {

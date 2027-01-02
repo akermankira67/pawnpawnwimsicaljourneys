@@ -1,24 +1,17 @@
 // Набор bloom · Gold Experience: росток, прививка, цветение.
-import { edit, qKill, qRevive, qCreate, fixRights, entry, own, lost, free, canStandType, adjacent, half, edge, spot, name, CELLS } from '../kit.js'
+import { edit, qKill, qRevive, qCreate, fixRights, entry, own, lost, free, canStandType, adjacent, half, edge, spot, name, CELLS, OPEN } from '../kit.js'
 import { series, byType, tag, KIND } from './repair.js'
 
-// 1. Росток: пешка на свободной клетке своей половины (не на крайней горизонтали). Если есть потерянная пешка —
-// опция: вернуть её ('v') или создать новую ('c'). Затем обычный ход.
+// 1. Росток всегда создаёт новую пешку. Затем обычный ход.
 const sprout = {
-  say: ['Выберите клетку на своей половине', 'Вернуть потерянную пешку или вырастить новую'],
-  labels: { v: 'Вернуть потерянную', c: 'Новая пешка' },
+  say: ['Выберите клетку на своей половине', OPEN],
   list(S) {
     const pos = S.pos, c = pos.turn, out = []
-    const old = lost(pos, c).find(p => p.t === 'p')
     for (const s of CELLS) {
       if (!half(c, s) || edge(s) || !free(pos, s)) continue
       const q = edit(pos)
       qCreate(q, c, s)
-      out.push(entry(S, old ? [s, 'c'] : [s], q, { then: true, span: [s, s], note: `новая пешка ${name(s)}` }))
-      if (!old) continue
-      const r = edit(pos)
-      qRevive(r, old.id, s)
-      out.push(entry(S, [s, 'v'], r, { then: true, span: [s, s], note: `пешка вернулась на ${name(s)}` }))
+      out.push(entry(S, [s], q, { then: true, span: [s, s], note: `новая пешка ${name(s)}` }))
     }
     return out
   }
