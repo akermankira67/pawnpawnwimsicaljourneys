@@ -419,13 +419,13 @@ test('случайные партии всех пар наборов', t => {
     slow = Math.max(slow, ms); total += ms; applied++
     return out
   }
-  const check = (S, before) => {
+  const check = (S, before, rec) => {
     const ids = S.pos.at.filter(Boolean)
     assert.equal(new Set(ids).size, ids.length, 'ID повторяется')
     for (const [id, p] of Object.entries(S.pos.pc)) assert.equal(ids.includes(+id), !p.fate, 'фигура и доска расходятся')
     const board = P.chars(S.pos)
     assert.ok(board.includes('K') && board.includes('k'))
-    if (!S.fork) assert.ok(!P.inCheck(S.pos, C.other(S.pos.turn)), 'король оставлен под ударом')
+    if (!S.fork && !rec.bombs?.blasts.length && !rec.bombs?.rewind) assert.ok(!P.inCheck(S.pos, C.other(S.pos.turn)), 'король оставлен под ударом')
     board.forEach((ch, i) => assert.ok(!(ch && 'Pp'.includes(ch) && (i < 8 || i > 55)), 'пешка на краю'))
   }
   // Все варианты узла раскрываются, и по каждому пути хоть одно завершение принимается.
@@ -454,7 +454,7 @@ test('случайные партии всех пар наборов', t => {
     for (const act of acts) {
       const out = run(S, act) ?? run(S, { ...act, b })
       assert.ok(out?.S, `next предложил, apply отверг: ${S.sets[S.pos.turn]} ${JSON.stringify(act)}`)
-      check(out.S, S)
+      check(out.S, S, out.rec)
     }
     return acts
   }
@@ -492,7 +492,7 @@ test('случайные партии всех пар наборов', t => {
       // Состояние после JSON ведёт себя так же, а запись повторяет действие буквально.
       const again = P.apply(twin, out.rec.act), text = JSON.stringify(out.S)
       assert.equal(JSON.stringify(again?.S), text)
-      check(out.S, S)
+      check(out.S, S, out.rec)
       assert.equal(JSON.stringify(S), frozen, 'состояние изменилось после создания')
       S = out.S
       frozen = text

@@ -1,6 +1,6 @@
 // Killer Queen. Секретная цель — id фигуры или строка q0…q63 для пустого поля.
 // На стороне соперника до срабатывания хранится только обязательство и pid:null.
-import { CELLS, DIRS, FOREVER, OPEN, addFx, adjacent, edit, entry, inCheck, fixRights, offset, other, own, qKill, wall, name } from '../kit.js'
+import { CELLS, DIRS, FOREVER, OPEN, addFx, adjacent, edit, entry, fixRights, offset, other, own, qKill, wall, name } from '../kit.js'
 import { sha256 } from '../sha256.js'
 
 export const target = (pos, s) => pos.at[s] || 'q' + s
@@ -116,8 +116,6 @@ export function resolveBombs(S, end, raw, act) {
   if ((act.x ?? 0) !== (info.x ?? 0) && act.x !== undefined || act.y && !info.y) return null
   const visual = trail.length || blasts.length || rewind ? { trail, blasts, rewind, at:end.at, types:end.at.map(id => id ? end.pc[id].t : null) } : null
   q = fixRights(edit(q))
-  // Если взрыв открыл шах сходившему, он должен сразу ответить.
-  if (blasts.length && inCheck(q,c)) q = {...q,turn:c,ep:null,blastCheck:true}
   return {end:q, info, burned, visual}
 }
 

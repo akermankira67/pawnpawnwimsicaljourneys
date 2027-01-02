@@ -59,7 +59,6 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
   q.hits = []
   delete q.travel
   delete q.visits
-  delete q.blastCheck
   q.half = pos.half + 1
   // Эффекты, которые погаснут в конце следующей очереди: по ним её ходы проверяют безопасность короля.
   q = K.markGone(q, led.played)
@@ -116,7 +115,6 @@ const KINDS = { n: 'Конь', b: 'Слон', r: 'Ладья', q: 'Ферзь', 
 // Почему умение закрыто, не глядя на цели.
 function blocked(S, c, i) {
   const { led } = S, star = i === 2, n = led.played[c] + 1
-  if (S.pos.blastCheck) return { wait: 0, why: 'После взрыва ответьте на шах обычным ходом' }
   if (S.pos.ban) return { wait: 0, why: 'После вето нужен другой обычный ход' }
   const P = S.sets[c] ? POWERS[S.sets[c]][i] : null
   const free = P?.freeNow && !S.result && !S.fork && !S.needReveal.length && c === S.pos.turn && P.freeNow(S, X)
@@ -253,7 +251,6 @@ const place = pos => look(pos).raw.map(x => x ?? '.').join('')
 function keyOf(S) {
   const { pos, led } = S, at = id => pos.at.indexOf(id)
   const out = [place(pos), pos.turn, pos.rights, pos.ep && some(pos, pos.turn, m => m.ep) ? name(pos.ep.sq) : '-']
-  if (pos.blastCheck) out.push('blastCheck')
   // Стоящая на старте, но уже ходившая пешка не может шагнуть на две клетки.
   out.push(pos.at.flatMap((id, s) => (id && pos.pc[id].t === 'p' && pos.pc[id].moved && rankOf(s) === (pos.pc[id].c === 'w' ? 1 : 6) ? [s] : [])).join())
   out.push(pos.fx.map(f => {
@@ -381,7 +378,6 @@ function turn(S, raw, act = {}) {
   if (resolved.burned.length) led = { ...led, burned:[...led.burned,...resolved.burned] }
   boom = !!visual?.blasts.length
   if (boom) events.push('Взрыв: ' + visual.blasts.map(b => name(b.sq)).join(', '))
-  if (end.blastCheck) events.push('Взрыв открыл шах. Ответьте на него обычным ходом')
   if (visual?.rewind) {
     const index = S.line.findLastIndex(x => x.planted === visual.rewind.eid)
     const anchor = S.line[index]
@@ -595,8 +591,10 @@ export function apply(S, act) {
   }
   out = sealed(out)
   const end = suffix(out)
+  const exposedByBlast = done.boom && inCheck(out.pos, c)
+  if (exposedByBlast) events.push(c === "w" ? "Взрыв открыл шах белым" : "Взрыв открыл шах чёрным")
   text += end + (side && !result ? ` · вторая доска: ${side.text}` : '')
-  return { S: out, rec: { act: full, ...(done.visual && {bombs:done.visual}), c, cells: [{ c, text }], from: done.span[0], to: done.span[1], captured: done.captured, check: !!end, events } }
+  return { S: out, rec: { act: full, ...(done.visual && {bombs:done.visual}), c, cells: [{ c, text }], from: done.span[0], to: done.span[1], captured: done.captured, check: !!end || exposedByBlast, events } }
 }
 
 export function textOf(S, act) {

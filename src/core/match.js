@@ -119,7 +119,7 @@ export function pause(m, now) {
 // Сколько мс ещё идёт сцена последнего хода: до её конца часы стоят и ходить нельзя.
 export const sceneLeft = (m, now) => (m.turnStart === null ? m.held : Math.max(0, m.turnStart - now))
 function startTurn(m, now, grace = 0) { m.turnStart = now + grace; m.held = 0 }
-export const bonus = m => (m.tc && m.moves.length >= 2 && !current(m).pos?.blastCheck ? m.tc.inc * 1000 : 0)
+export const bonus = m => (m.tc && m.moves.length >= 2 ? m.tc.inc * 1000 : 0)
 export const resume = (m, now) => { if (m.turnStart === null) startTurn(m, now, m.held) }
 
 // То, что о ходе знают обе программы: без клетки мины, нераскрытых наборов и мата, который видит только проигравший.
@@ -256,7 +256,7 @@ export function view(m, ply = m.moves.length) {
   const s = m.states[ply] ?? current(m), done = m.moves[m.states.indexOf(s) - 1]
   const last = Number.isInteger(done?.from) || Number.isInteger(done?.to) ? { from: done.from ?? null, to: done.to ?? null } : null
   if (!m.power) return { board: s.board, turn: s.turn, check: C.inCheck(s) ? C.kingSquare(s) : null, last, S: null }
-  const inCheck = ['w', 'b'].find(c => P.inCheck(s.pos, c))
+  const inCheck = [s.pos.turn, other(s.pos.turn)].find(c => P.inCheck(s.pos, c))
   return { board: P.chars(s.pos), turn: P.toAct(s), check: inCheck ? P.kingSq(s.pos, inCheck) : null, last, S: s }
 }
 

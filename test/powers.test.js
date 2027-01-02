@@ -32,7 +32,7 @@ function game(fen, w = 'pause', b = 'pause', opt = {}) {
 const full = (S, a) => {
   const act = asAct(a), r = P.apply(S, act)
   assert.ok(r && r.S, 'действие должно пройти: ' + JSON.stringify(act) + ', ответ ' + JSON.stringify(r))
-  sane(r.S)
+  sane(r.S, r.rec)
   return r
 }
 const go = (S, ...acts) => acts.reduce((s, a) => full(s, a).S, S)
@@ -55,13 +55,13 @@ const offers = (S, i, picks = []) => {
 }
 
 // Общие свойства любой позиции после завершённого действия.
-function sane(S) {
+function sane(S, rec) {
   const on = S.pos.at.filter(Boolean)
   assert.equal(new Set(on).size, on.length, 'один ID стоит на двух клетках')
   const b = P.chars(S.pos)
   assert.equal(b.filter(p => p === 'K').length, 1)
   assert.equal(b.filter(p => p === 'k').length, 1)
-  assert.ok(!P.inCheck(S.pos, C.other(S.pos.turn)), 'сторона оставила своего короля под шахом')
+  if (!rec.bombs?.blasts.length && !rec.bombs?.rewind) assert.ok(!P.inCheck(S.pos, C.other(S.pos.turn)), 'сторона оставила своего короля под шахом')
   for (const id of on) assert.equal(S.pos.pc[id].fate, null, 'фигура на доске числится потерянной')
   for (let f = 0; f < 8; f++) for (const r of [0, 7]) assert.ok(!/p/i.test(b[C.sq(f, r)] ?? ''), 'пешка на крайней горизонтали')
   assert.deepEqual(copy(S), S, 'состояние не является чистым JSON')
@@ -319,15 +319,19 @@ test('Мина при взятии на проходе', () => {
   const S = go(game('4k3/8/8/8/3p4/8/P3P3/4K3 w - - 0 1', 'charge'), use(0, 'e2', 'e2e4'), 'd4e3')
   see(S, { e4: null, e3: null, d4: null, a2: 'P' })
 })
-test('При вскрытом взрывом шахе сходивший отвечает сразу', () => {
+test('При вскрытом взрывом шахе очередь хода не меняется', () => {
   const S = go(game('4k3/8/5n2/8/4P3/8/P7/K3R3 w - - 0 1', 'charge'), use(0, 'e4', 'a2a3'))
   assert.ok(can(S, 'f6e4'), 'подсветка не выдаёт мину')
-  const T = go(S, 'f6e4')
+  const {S:T, rec} = full(S, 'f6e4')
   see(T, { e4: null, e1: 'R' })
-  assert.equal(T.pos.turn, 'b')
+  assert.equal(T.pos.turn, 'w')
+  assert.equal(rec.check, true)
   assert.ok(P.inCheck(T.pos, 'b'))
-  assert.ok(P.status(T,'b').every(x=>!x.ready))
-  assert.equal(go(T, 'e8d8').pos.turn, 'w')
+  assert.ok(!can(T, 'e1e8'))
+  const U = go(T, 'a3a4')
+  assert.equal(U.pos.turn, 'b')
+  assert.ok(P.inCheck(U.pos, 'b'))
+  assert.equal(go(U, 'e8d8').pos.turn, 'w')
   assert.equal(fx(T, 'mine').length, 0)
 })
 test('Мина: взрыв может открыть шах королю владельца', () => {
@@ -766,7 +770,7 @@ test('всякий предложенный вариант ведёт к доп�
     if (n.done || n.end) {
       const r = P.apply(S, { p: i, k })
       assert.ok(r?.S, tag + ': готовый выбор отклонён ' + JSON.stringify(k))
-      sane(r.S)
+      sane(r.S, r.rec)
       if (!r.S.fork && !r.S.side) assert.deepEqual(P.chars(n.pos), P.chars(r.S.pos), tag + ': предпросмотр не совпал ' + JSON.stringify(k))
       seen[tag] = true
       if (n.done) return
