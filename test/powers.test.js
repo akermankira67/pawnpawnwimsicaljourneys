@@ -291,7 +291,7 @@ test('Мина: взявшая фигура исчезает вместе с п�
   assert.equal(fx(r.S, 'mine').length, 0)
   assert.equal(r.S.pos.turn, 'w')
 })
-test('Мина: любая своя фигура, кроме короля; замена запрещена; не под шахом', () => {
+test('Мина: любая своя фигура, кроме короля; замена разрешена; не под шахом', () => {
   const S = game(MINE, 'charge')
   no(S, use(0, 'f6', 'a2a3'), 'чужая фигура')
   no(S, use(0, 'e1', 'a2a3'), 'король')
@@ -300,7 +300,9 @@ test('Мина: любая своя фигура, кроме короля; за�
   assert.deepEqual(fx(N, 'mine').map(f => f.pid), [idAt(N, 'e4')], 'мина на слоне')
   see(go(N, 'f6e4'), { e4: null, f6: null })
   const T = go(S,use(0,'e4','a2a3'),'e8e7')
-  no(T,use(0,'a3','e1e2'),'до взрыва нельзя заменить мину')
+  const U = go(T,use(0,'a3','e1e2'))
+  assert.deepEqual(fx(U, 'mine').map(f => f.pid), [idAt(U, 'a3')])
+  see(go(U, 'f6e4'), { e4: 'n' })
   no(game('4r2k/8/8/8/8/8/P7/4K3 w - - 0 1', 'charge'), use(0, 'a2', 'e1d1'), 'мина не ставится под шахом')
 })
 test('Мина не истекает после трёх ходов',()=>{

@@ -4,18 +4,22 @@ import { CELLS, DIRS, FOREVER, OPEN, addFx, adjacent, edit, entry, fixRights, of
 import { sha256 } from '../sha256.js'
 
 export const target = (pos, s) => pos.at[s] || 'q' + s
-export const armed = (pos, c) => pos.fx.some(f => f.owner === c && ['mine','charge.bubble'].includes(f.kind))
-const why = S => armed(S.pos,S.pos.turn) ? 'Сначала должна сработать установленная бомба' : null
+// Замена действует до обычного хода и движения пузырей. Исходная позиция
+// остаётся нетронутой для отмены выбора, истории и перемотки.
+function disarmOwn(pos) {
+  return { ...pos, fx: pos.fx.filter(f => f.owner !== pos.turn ||
+    (f.kind !== 'mine' && f.kind !== 'charge.bubble')) }
+}
 
 function plant(dust) {
   return {
-    why, calm:true,
+    calm:true,
     say:[dust ? 'Выберите носителя Bites the Dust' : 'Выберите свою фигуру или пустое поле', OPEN],
     list(S) {
-      const c = S.pos.turn
+      const c = S.pos.turn, base = disarmOwn(S.pos)
       const cells = own(S.pos,c).map(m => m.s)
       if (!dust) cells.push(...CELLS.filter(s => !S.pos.at[s] && !wall(S.pos,s)))
-      return cells.map(s => entry(S,[s],addFx(S,S.pos,'mine',other(c),FOREVER,{
+      return cells.map(s => entry(S,[s],addFx(S,base,'mine',other(c),FOREVER,{
         pid:target(S.pos,s), dust
       }),{ then:true, note:'' }))
     }
@@ -23,13 +27,13 @@ function plant(dust) {
 }
 
 const bubble = {
-  why, say:['Выберите свою фигуру','Выберите соседнее поле по направлению выстрела'],
+  say:['Выберите свою фигуру','Выберите соседнее поле по направлению выстрела'],
   list(S) {
-    const c = S.pos.turn
+    const c = S.pos.turn, base = disarmOwn(S.pos)
     return own(S.pos,c,'pnbrqk').flatMap(({s}) => DIRS.flatMap(([dx,dy]) => {
       const to = offset(s,dx,dy)
       if (to < 0) return []
-      const q = addFx(S,S.pos,'charge.bubble',c,FOREVER,{ sq:s, dx, dy })
+      const q = addFx(S,base,'charge.bubble',c,FOREVER,{ sq:s, dx, dy })
       return [entry(S,[s,to],q,{ note:'Пузырь ' + name(s) + ' → ' + name(to) })]
     }))
   }

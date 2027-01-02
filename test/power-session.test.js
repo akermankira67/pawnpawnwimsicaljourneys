@@ -693,3 +693,17 @@ test('Тайная клетка: вход соперника и вход вла�
     w.link(false);w.link(true);w.same()
   }
 })
+
+test('Замена скрытой бомбы пузырём после переподключения: старый носитель больше не взрывается', () => {
+  const w = table({ sets: ['charge','shift'], scenes:'pause', sceneTime:vfxSceneTime })
+  w.play(...WHITE_MINE, 'g8f6', 'g1f3', 'b8c6')
+  const foe = w.side('b')
+  assert.equal(M.current(foe.match).pos.fx[0].pid, null)
+  w.link(false); w.link(true); w.same()
+  w.play({ p:1, k:[9,17] }, 'd5e4')
+  w.link(false); w.link(true); w.same()
+  for (const side of [w.host,w.guest]) {
+    assert.equal(at(side,'e4'), 'p')
+    assert.deepEqual(M.current(side.match).pos.fx.map(f => f.kind), ['charge.bubble'])
+  }
+})

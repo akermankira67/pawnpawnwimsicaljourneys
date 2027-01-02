@@ -32,14 +32,14 @@ function walk(S, p, k = [], budget = { n: 3000 }) {
   else assert.ok(picks.length, 'тупик ' + JSON.stringify(k))
   for (const x of picks) walk(S, p, [...k, x], budget)
 }
-test('бомба: взрыв, запрет замены и установки под шахом', () => {
+test('бомба: взрыв, замена и запрет установки под шахом', () => {
   const S = go(game('charge', 'pause', '4k3/8/8/4p3/3N4/8/8/4K3 w - - 0 1'), { p: 0, k: [s('d4'), 'e1d1'] })
   assert.deepEqual(S.pos.fx.map(f => [f.kind, f.pid, f.until]), [['mine', idAt(S, 'd4'), 1e9]])
   const { S: T, rec } = play(S, 'e5d4')
   assert.deepEqual([at(T, 'd4'), rec.act.x, T.pos.fx.length, T.led.burned.length], [null, 1, 0, 1])
   assert.equal(Object.values(T.pos.pc).find(p => p.c === 'b' && p.t === 'p').lost.cause, 'power')
   const R = go(game('charge', 'pause'), { p: 0, k: [s('b1'), 'b1c3'] }, 'a7a6')
-  assert.deepEqual(P.status(R,'w').map(a=>a.ready),[false,false,false])
+  assert.deepEqual(P.status(R,'w').map(a=>a.ready),[true,true,true])
   // Король не заряжается, в записи нет клетки.
   assert.equal(squares(game('charge', 'pause'), 0).includes('e1'), false)
   assert.equal(play(game('charge', 'pause'), { p: 0, k: [s('b1'), 'e2e4'] }).rec.cells[0].text, 'Мина поставлена · e4')
@@ -76,7 +76,7 @@ test('Пузырь проходит по две клетки, останавли
   assert.equal(A.pos.fx[0].sq,s('d4'))
   const B=go(A,'a7a6')
   assert.equal(B.pos.fx[0].sq,s('f6'))
-  assert.ok(P.status(B,'w').every(x=>!x.ready))
+  assert.ok(P.status(B,'w').every(x=>x.ready))
   const {S:C,rec}=play(B,'e2e3')
   assert.equal(C.pos.fx.length,0)
   assert.equal(at(C,'g7'),null)
@@ -121,4 +121,41 @@ test('пузырь и мина: все выборы ведут к заверше
   const S = game('charge', 'pause', '4k3/8/8/2pnbr2/3NP3/8/8/4K3 w - - 0 1')
   walk(S, 0)
   walk(S, 1)
+})
+
+test('Все девять замен снимают старую бомбу до движения, не затрагивая чужую', () => {
+  for (const old of [0,1,2]) for (const next of [0,1,2]) {
+    const start = game('charge','charge')
+    const A = go(start, {p:old,k:old===1 ? [s('a2'),s('a3')] : [s('e2'),'e2e4']},
+      {p:0,k:[s('h7'),'d7d5']})
+    const [first, foe] = A.pos.fx
+    const action = {p:next,k:next===1 ? [s('b2'),s('b3')] : [s('g1'),'g1f3']}
+    const {S:B, rec} = play(A,action)
+    assert.equal(A.pos.fx[0],first)
+    assert.equal(B.pos.fx.length,2)
+    assert.deepEqual(B.pos.fx[0],foe)
+    const fresh = B.pos.fx[1]
+    assert.notEqual(fresh.eid,first.eid)
+    assert.equal(fresh.kind,next===1 ? 'charge.bubble' : 'mine')
+    assert.equal(!!fresh.dust,next===2)
+    assert.ok(!rec.bombs?.blasts.length && !rec.bombs?.rewind)
+    if (old!==1) {
+      const C = go(B,'d5e4')
+      assert.equal(at(C,'e4'),'p')
+      assert.equal(C.pos.turn,'w')
+    } else assert.equal(at(B,'a7'),'p')
+  }
+})
+
+test('Снятая ловушка не реагирует на вход в том же ходу, перезарядка сохраняется', () => {
+  const A = go(game('charge','pause'), {p:0,k:[s('f3'),'a2a3']}, 'a7a6')
+  const B = go(A,{p:2,k:[s('b1'),'g1f3']})
+  assert.equal(at(B,'f3'),'N')
+  assert.equal(B.pos.fx.length,1)
+  assert.ok(B.pos.fx[0].dust)
+  const C = go(game('charge','pause',undefined,{unlock:false}),'e2e4','e7e5','b1c3','b8c6','d2d3','d7d6',{p:0,k:[s('f3'),'a2a3']},'a7a6')
+  assert.ok(!P.status(C,'w')[1].ready)
+  const D = go(C,'h2h3','h7h6')
+  assert.ok(P.status(D,'w')[1].ready)
+  assert.ok(!P.status(D,'w')[0].ready)
 })
