@@ -284,7 +284,19 @@ export function effectsFor(S, me) {
     }
     const label = labelOf(f.kind) + (RULE[f.kind] ? ': ' + RULE[f.kind] : '') + time
     let place
-    if (f.kind === 'gates') {
+    if (f.kind === 'charge.bubble') {
+      const arrow = ['↙','↓','↘','←','','→','↖','↑','↗'][(f.dy+1)*3+f.dx+1]
+      badges.push({sq:f.sq,kind:f.kind,label:label+' '+arrow,count,tone})
+      place = name(f.sq)+' '+arrow
+    } else if (f.kind === 'mine') {
+      const cell = typeof f.pid === 'string'
+      const s = cell ? Number(f.pid.slice(1)) : where.get(f.pid)
+      if (s === undefined) continue
+      const title = f.dust ? 'Bites the Dust' : cell ? 'Мина на поле' : 'Первая бомба'
+      badges.push({sq:s,kind:f.dust?'charge.dust':'mine',label:title,count,tone})
+      list.push({kind:f.kind,text:name(s)+' · '+title})
+      continue
+    } else if (f.kind === 'gates') {
       for (const s of [f.a, f.b]) badges.push({ sq: s, kind: f.kind, label, count, tone })
       place = `${name(f.a)} → ${name(f.b)}`
     } else if (f.cells) {
@@ -308,7 +320,7 @@ export function effectsFor(S, me) {
 }
 
 // Умения, которым нужна лента прошлых позиций, и сколько своих записей назад они смотрят.
-const PAST = { 'charge:2': 1, 'parallel:0': 2, 'parallel:2': 1 }
+const PAST = { 'parallel:0': 2, 'parallel:2': 1 }
 export function pastFor(S, me, i, limit = 4) {
   const deep = PAST[S.sets[me] + ':' + i]
   if (!deep) return null

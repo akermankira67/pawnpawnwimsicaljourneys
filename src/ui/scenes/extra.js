@@ -54,7 +54,7 @@ export const sounds = {
 function castSound(T, key, i, t, end) {
   if (key === 'charge') {
     if (i === 0) T.event(t, 'sound', { kind: 'chargeTick' }).event(end, 'sound', { kind: 'chargeArm' })
-    else T.event(t, 'sound', { kind: 'chargeFuse', dur: end - t }).event(end, 'sound', { kind: 'chargeBoom', power: .45 })
+    else T.event(t, 'sound', { kind: 'chargeFuse', dur: end - t }).event(end, 'sound', { kind: 'gateGulp' })
   } else if (key === 'foresight') {
     T.event(t, 'sound', { kind: 'foreSkip', slot: i })
   } else if (key === 'calamity') {

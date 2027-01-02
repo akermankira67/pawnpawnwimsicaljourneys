@@ -117,7 +117,7 @@ const POWER = {
     pawn(5, 7) + line('M10.3 9l2 2l-2 2M14.5 5.5v4l1.5 1.5l-1.5 8h7l-1.5-8l1.5-1.500v-4M18 5.5V8')],
   charge: [
     mine,
-    line('M12 2.5l2 5.2l5-2.2l-2.3 4.8l5 1.7l-5 1.7l2.3 4.8l-5-2.2l-2 5.2l-2-5.2l-5 2.2l2.3-4.8l-5-1.7l5-1.7L5 5.5l5 2.2z'),
+    ring(12,12,9) + line('M6 12a6 6 0 0 1 6-6M13 18a6 6 0 0 0 5-5') + disc(9,9,1),
     line('M4 4.5v5h5M4.4 9.5a8.3 8.3 0 1 1-.7 4M12 8v4.5l3 2')],
   shift: [
     line('M9 13.5h6v7H9zM3.5 17C4 2.5 20 2.5 20.5 16.500M17.5 13.500l3 3l2.5-3.5'),
@@ -145,6 +145,8 @@ const EFFECT = {
   gift: line('M4.5 11.5h15v9h-15zM3 7.5h18v4H3zM12 7.5v13M12 7.5C7 7.5 6.5 3 9 3s3 4.5 3 4.5s.5-4.5 3-4.5s2 4.5-3 4.5')
 }
 for (const [key, set] of Object.entries(EXTRA)) SET[key] = line(set.glyph)
+EFFECT['charge.bubble'] = POWER.charge[1]
+EFFECT['charge.dust'] = POWER.charge[2]
 EFFECT['foresight.mark'] = POWER.foresight[0]
 EFFECT['calamity.warn'] = POWER.calamity[0]
 EFFECT['calamity.chase'] = POWER.calamity[1]

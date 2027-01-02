@@ -120,14 +120,14 @@ test('мина: взрыв, известная клетка и запрет пр
   assert.equal(P.apply(Q, { m: 'd5e4' }).rec.act.x, 0)
 })
 
-test('мина гаснет от короля и при вскрытом шахе, работает на проходе и до превращения', () => {
+test('мина щадит короля и взрывается при вскрытом шахе, работает на проходе и до превращения', () => {
   let S = go(game('charge', 'pause', '8/8/8/8/8/2k5/P7/3K4 w - - 0 1'), { p: 0, k: [s('a2'), 'd1e2'] }, 'c3b2', 'e2d2', 'b2a2')
   assert.equal(at(S, 'a2'), 'k')
   assert.equal(S.led.burned.length, 1)
   // Чёрная ладья e6 связана: после взрыва на e4 открылась бы вертикаль.
   S = go(game('charge', 'pause', '4k3/8/4r3/8/4P3/8/P7/4RK2 w - - 0 1'), { p: 0, k: [s('e4'), 'a2a3'] })
   const { S: T, rec } = P.apply(S, { m: 'e6e4' })
-  assert.deepEqual([at(T, 'e4'), rec.act.x, T.pos.fx.length], ['r', 1, 0])
+  assert.deepEqual([at(T, 'e4'), rec.act.x, T.pos.fx.length], [null, 1, 0])
   S = go(game('charge', 'pause', '4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1'), { p: 0, k: [s('e2'), 'e2e4'] })
   const E = P.apply(S, { m: 'd4e3' })
   assert.deepEqual([at(E.S, 'e3'), at(E.S, 'e4'), E.rec.act.x], [null, null, 1])
@@ -137,7 +137,7 @@ test('скрытая мина: нужен ответ владельца, под�
   const S = game('charge', 'pause'), pid = idAt(S, 'e2'), h = sha256('соль:' + pid)
   no(S, { p: 0, k: [null, 'e2e4'] })
   const open = go(S, { p: 0, k: [s('e2'), 'e2e4'], h, s: 'соль' }, 'd7d5', 'a2a3')
-  const veiled = go(S, { p: 0, k: [null, 'e2e4'], h }, 'd7d5', 'a2a3')
+  const veiled = go(S, { p: 0, k: [null, 'e2e4'], h }, {m:'d7d5',x:0}, 'a2a3')
   assert.equal(veiled.pos.fx[0].pid, null)
   assert.equal(open.key, veiled.key)
   assert.deepEqual(P.apply(veiled, { m: 'd5e4' }), { need: true })
@@ -149,19 +149,11 @@ test('скрытая мина: нужен ответ владельца, под�
   assert.equal(at(P.apply(veiled, { m: 'd5e4', x: 0 }).S, 'e4'), 'p')
 })
 
-test('откат не возвращает расходы и погасшие метки', () => {
-  let S = go(game('charge', 'pause'), { p: 0, k: [s('e2'), 'e2e4'] }, 'd7d5', 'a2a3', 'd5e4')
-  const before = S
-  assert.equal(at(S, 'e4'), null)
-  no(S, { p: 2, k: ['a2a3'] })
-  S = go(S, { p: 2, k: ['h2h3'] })
-  assert.deepEqual([at(S, 'e4'), at(S, 'd5'), at(S, 'a2'), at(S, 'h3')], ['P', 'p', 'P', 'P'])
-  assert.deepEqual([S.led.played.w, S.led.ready.w[2] > 4, S.pos.fx.length, S.line.length], [3, true, 0, 3])
-  assert.deepEqual(S.led.burned, before.led.burned)
-  S = go(S, 'd5e4')
-  assert.equal(at(S, 'e4'), 'p') // мина уже сработала
-  assert.ok(S.led.ready.w[2] > 4, 'звезда на перезарядке')
-  no(S, { p: 2, k: ['b2b3'] })
+test('Bites the Dust возвращает исходные таймеры',()=>{
+  const start=game('charge','pause')
+  const S=go(start,{p:2,k:[s('e2'),'e2e4']},'d7d5','a2a3','d5e4')
+  assert.deepEqual(S.led,start.led)
+  assert.deepEqual(S.pos,start.pos)
 })
 
 
@@ -227,9 +219,7 @@ test('ничьи: повторение, материал и надежда на 
   const bare = '4k3/8/8/8/8/8/4p3/4K3 w - - 0 1'
   assert.equal(go(game('gravity', 'gravity', bare), 'e1e2').result.kind, 'material')
   assert.equal(go(game('gravity', 'repair', bare), 'e1e2').result, null)
-  // Откат белых вернул бы снятую пешку, поэтому ничьей ещё нет.
-  assert.equal(go(game('charge', 'gravity', bare), 'e1e2').result, null)
-  // С таймерами откат ещё закрыт, а к 8-му ходу снятая пешка будет уже за пределами отката.
+  assert.equal(go(game('charge','gravity',bare),'e1e2').result.kind,'material')
   assert.equal(go(P.newGame({ sets: { w: 'charge', b: 'gravity' }, fen: bare }), 'e1e2').result.kind, 'material')
 })
 
@@ -238,7 +228,7 @@ test('скрытая мина на уже превращённой фигуре 
   // Мину можно ставить на любую свою фигуру, в том числе на ферзя из пешки.
   const S = go(game('charge', 'pause', '4k3/1P6/8/8/8/8/P6r/4K3 w - - 0 1'), 'b7b8q', 'e8d7')
   const mine = (id, move) => ({ p: 0, k: [null, move], h: sha256('abc:' + id) }), queen = idAt(S, 'b8')
-  const T = go(S, mine(queen, 'e1d1'), 'h2h8', 'a2a3')
+  const T = go(S, mine(queen, 'e1d1'), {m:'h2h8',x:0}, 'a2a3')
   assert.deepEqual(P.apply(T, { m: 'h8b8' }), { need: true })
   const hit = P.apply(T, { m: 'h8b8', x: 1, v: { id: queen, s: 'abc' } })
   assert.deepEqual([at(hit.S, 'b8'), at(hit.S, 'h8')], [null, null])
@@ -246,7 +236,7 @@ test('скрытая мина на уже превращённой фигуре 
   assert.equal(at(P.apply(T, { m: 'h8b8', x: 0 }).S, 'b8'), 'r')
   // Пешка превратилась уже с миной, в том числе той же очередью: метка держится за ID.
   const Q = game('charge', 'pause', '3k4/1P6/8/8/8/8/P6r/4K3 w - - 0 1'), pawn = idAt(Q, 'b7')
-  const same = go(Q, mine(pawn, 'b7b8q'), 'd8d7', 'e1d1', 'h2h8', 'a2a3'), later = go(Q, mine(pawn, 'e1d1'), 'd8d7', 'b7b8q', 'h2h8', 'a2a3')
+  const same = go(Q, mine(pawn, 'b7b8q'), {m:'d8d7',x:0}, 'e1d1', {m:'h2h8',x:0}, 'a2a3'), later = go(Q, mine(pawn, 'e1d1'), {m:'d8d7',x:0}, 'b7b8q', {m:'h2h8',x:0}, 'a2a3')
   for (const U of [same, later]) {
     const out = P.apply(U, { m: 'h8b8', x: 1, v: { id: pawn, s: 'abc' } })
     assert.equal(at(out.S, 'b8'), null)
@@ -551,7 +541,7 @@ test('программы с разным знанием наборов и мин
           }
           if (act) {
             const { p: i, k } = act
-            if (sets[c] === 'charge' && !i) { act.s = 'соль' + ply; act.h = sha256(`${act.s}:${S.pos.at[k[0]]}`); seen.mines++ }
+            if (sets[c] === 'charge' && i!==1) { act.s = 'соль' + ply; act.h = sha256(`${act.s}:${S.pos.at[k[0]] || 'q'+k[0]}`); seen.mines++ }
             if (!S.shown[c]) {
               no(all[foe], S.side ? { ...act, b: P.legal(S.side.pos, c)[0].str } : act)
               act.reveal = show(c, sets[c])
@@ -574,7 +564,7 @@ test('программы с разным знанием наборов и мин
           const text = out.rec.cells.map(x => x.text.replace(/[+#]/g, ''))
           assert.deepEqual(text, first.rec.cells.map(x => x.text.replace(/[+#]/g, '')).map((x, j) => (first.S.result && !out.S.result ? text[j] : x)))
           assert.deepEqual(out.rec.events.filter(x => x !== 'Вторая доска закрыта'), first.rec.events.filter(x => x !== 'Вторая доска закрыта'))
-          if (full.h) assert.ok(text[0].startsWith('Мина поставлена · '))
+          if (full.h) assert.ok(text[0].startsWith(full.p === 2 ? 'Bites the Dust · ' : 'Мина поставлена · '))
         })
         all = outs.map(x => x.S)
       }

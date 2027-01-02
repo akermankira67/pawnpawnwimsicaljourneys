@@ -53,7 +53,7 @@ class Run {
   build({ before, after, board, boardB, badge, lock }, list) {
     const live = b => seen(b?.el)
     // Карточка набора соперника: блик раскрытия и щелчок его мины.
-    const card = seen(badge) && list.some(p => p.id === 'reveal' || (p.id === 'charge0' && !p.own)) ? new Card(badge, this.time) : null
+    const card = seen(badge) && list.some(p => p.id === 'reveal' || ((p.id === 'charge0' || p.id === 'charge2') && !p.own)) ? new Card(badge, this.time) : null
     if (card) this.stages.push(card)
     const men = menOf(before, 'B'), B = live(boardB) ? boardB : null
     if (calm()) {
@@ -70,6 +70,27 @@ class Run {
       card?.still(list, CALM)
       if (!before.fork) unmark(A1, before.pos, after.pos, list, half)
       return CALM
+    }
+    const bomb = list.at(-1)
+    if (bomb?.id === 'chargeAfter') {
+      const prior = list.slice(0,-1)
+      let at = 0
+      if (prior.length) {
+        const pos = {...after.pos,at:Array(64).fill(0),pc:{...after.pos.pc}}
+        for (const m of bomb.frames[0]) {
+          pos.at[m.sq] = m.id
+          pos.pc[m.id] = {...pos.pc[m.id],t:m.ch.toLowerCase(),c:m.ch === m.ch.toLowerCase() ? 'b':'w'}
+        }
+        at = this.build({before,after:{...after,pos},board,boardB,badge,lock},prior)
+        this.time.frame()
+        for (const s of this.stages) if (s.root) this.time.at(s.root,'opacity',at,0)
+      }
+      const A = this.stage(board,bomb.move ? menOf(before) : bomb.frames[0])
+      this.time.show(A.root,at,null)
+      if (bomb.move) { A.move(bomb.move,at,180); at+=240 }
+      const end = SCENES.chargeAfter(A,bomb,at)
+      this.bombRate = Math.max(1,end/8000)
+      return end
     }
     const stopped = list.find(p => /^pause[012]$/.test(p.id) && !p.own)
     if (stopped) {
@@ -124,7 +145,7 @@ class Run {
     return end
   }
   play(total, rate = 1, reverse = false) {
-    this.time.build(total, rate, reverse)
+    this.time.build(total, rate * (this.bombRate ?? 1), reverse)
     this.total = this.time.end
     this.time.start()
     this.sound(0)

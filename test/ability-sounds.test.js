@@ -13,7 +13,7 @@ function cues(id, own = true) {
 
 test('звуки мины не выдают её положение, Преследование отличается от Подрыва', () => {
   assert.deepEqual(cues('charge0'), cues('charge0', false))
-  assert.deepEqual(cues('charge1').map(e => e.kind), ['chargeFuse', 'chargeBoom'])
+  assert.deepEqual(cues('charge1').map(e => e.kind), ['chargeFuse', 'gateGulp'])
   assert.deepEqual([0, 1, 2].map(i => cues('calamity' + i)[0].kind), ['calamityRain', 'calamitySteps', 'calamityThunder'])
 })
 

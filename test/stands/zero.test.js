@@ -91,13 +91,12 @@ test('вето: отмена последней очереди соперник�
   assert.deepEqual([at(V, 'd7'), at(V, 'd4'), V.pos.fx.length, V.led.ready.b, V.led.lock.b], ['p', 'P', 0, M.led.ready.b, M.led.lock.b])
 })
 
-test('вето отменяет звезду с перезаписью истории, расход остаётся', () => {
-  const S = go(game('zero', 'charge'), 'e2e4', 'e7e5', 'g1f3', { p: 2, k: ['e7e6'] })
-  assert.equal(at(S, 'e6'), 'p')
+test('вето отменяет установку Bites the Dust, расход остаётся', () => {
+  const S = go(game('zero', 'charge'), 'e2e4', { p: 2, k: [s('e7'),'e7e6'] })
   const V = go(S, { p: 2, k: [s('e1'), 'd2d4'] })
-  assert.deepEqual(['e6', 'e5', 'f3', 'd4'].map(x => at(V, x)), [null, 'p', 'N', 'P'])
-  assert.deepEqual(V.led.ready.b, S.led.ready.b)
-  assert.equal(V.led.lock.b, S.led.lock.b)
+  assert.deepEqual(['e6','e7','d4'].map(x => at(V,x)), [null,'p','P'])
+  assert.deepEqual(V.led.ready.b,S.led.ready.b)
+  assert.equal(V.pos.fx.length,0)
 })
 
 test('сброс и очистка: все выборы ведут к завершению', () => {

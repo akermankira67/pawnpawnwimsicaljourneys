@@ -4,6 +4,7 @@
 import { name, parseSq, other, START_FEN, fromFen, insufficientMaterial, rankOf } from './chess.js'
 import { SETS } from './sets.js'
 import { sha256 } from './sha256.js'
+import { resolveBombs, target } from './stands/charge.js'
 import { STANDS } from './stands/index.js'
 import * as K from './kit.js'
 
@@ -57,6 +58,8 @@ function endTurn(base, pos, c, led, { m = null } = {}, events = []) {
   q.ply = (pos.ply ?? 0) + 1
   q.hits = []
   delete q.travel
+  delete q.visits
+  delete q.blastCheck
   q.half = pos.half + 1
   // Эффекты, которые погаснут в конце следующей очереди: по ним её ходы проверяют безопасность короля.
   q = K.markGone(q, led.played)
@@ -113,6 +116,7 @@ const KINDS = { n: 'Конь', b: 'Слон', r: 'Ладья', q: 'Ферзь', 
 // Почему умение закрыто, не глядя на цели.
 function blocked(S, c, i) {
   const { led } = S, star = i === 2, n = led.played[c] + 1
+  if (S.pos.blastCheck) return { wait: 0, why: 'После взрыва ответьте на шах обычным ходом' }
   if (S.pos.ban) return { wait: 0, why: 'После вето нужен другой обычный ход' }
   const P = S.sets[c] ? POWERS[S.sets[c]][i] : null
   const free = P?.freeNow && !S.result && !S.fork && !S.needReveal.length && c === S.pos.turn && P.freeNow(S, X)
@@ -142,7 +146,7 @@ function step(S, i, k) {
       const v = step(S, i, k.slice(0, -1))?.view, x = k.at(-1)
       const ok = v && (v.sq?.includes(x) || v.mv?.some(m => m.str === x) || v.opt?.some(o => o.v === x))
       // Тайная цель соперника: клетку не знаем, но сам ход проверяем.
-      const veiled = k.length === 1 && x === null && i === 0 && ['charge', 'foresight'].includes(S.sets[c]) && v && v.sq
+      const veiled = k.length === 1 && x === null && ((i === 0 && ['charge', 'foresight'].includes(S.sets[c])) || (i === 2 && S.sets[c] === 'charge')) && v && v.sq
       if (!ok && !veiled) return null
     }
     const P = POWERS[S.sets[c]][i]
@@ -151,6 +155,10 @@ function step(S, i, k) {
     if (node?.raw && !node.raw.undo && !node.raw.side && !P.board && K.exposed(node.raw.pos, c)) return null
     if (node?.raw && node.view.pos) {
       node.view.pos = node.raw.undo ? node.raw.pos : P.board ? node.view.pos : closed(S, node.raw.base ?? S.pos, node.raw.pos, node.raw.m)
+      if (node.view.pos.fx.some(f => f.kind === 'charge.bubble' || f.kind === 'mine')) {
+        const preview = resolveBombs(S,node.view.pos,node.raw,{x:0}) ?? resolveBombs(S,node.view.pos,node.raw,{})
+        if (preview?.end) node.view.pos = preview.end
+      }
       if (!P.board && inCheck(node.view.pos, other(c))) node.view.check = true
     }
     return node
@@ -245,12 +253,13 @@ const place = pos => look(pos).raw.map(x => x ?? '.').join('')
 function keyOf(S) {
   const { pos, led } = S, at = id => pos.at.indexOf(id)
   const out = [place(pos), pos.turn, pos.rights, pos.ep && some(pos, pos.turn, m => m.ep) ? name(pos.ep.sq) : '-']
+  if (pos.blastCheck) out.push('blastCheck')
   // Стоящая на старте, но уже ходившая пешка не может шагнуть на две клетки.
   out.push(pos.at.flatMap((id, s) => (id && pos.pc[id].t === 'p' && pos.pc[id].moved && rankOf(s) === (pos.pc[id].c === 'w' ? 1 : 6) ? [s] : [])).join())
   out.push(pos.fx.map(f => {
     const { eid, owner, of, until, pid, h, s, ...data } = f
     const hidden = f.kind === 'mine' || f.kind === 'foresight.mark'
-    return [f.kind, owner, until >= K.FOREVER ? 'inf' : until - led.played[of], !hidden && pid ? at(pid) : '', hidden ? '' : JSON.stringify(data)].join(':')
+    return [f.kind, owner, until >= K.FOREVER ? 'inf' : until - led.played[of], !hidden && pid ? at(pid) : '', hidden ? (f.dust ? 'dust' : '') : JSON.stringify(data)].join(':')
   }).sort().join(' '))
   for (const c of ['w', 'b']) {
     // Скрытый набор входит в ключ только после первого умения: иначе у двух программ ключи разошлись бы.
@@ -347,45 +356,15 @@ export function giftPos(S, ids) {
 }
 
 // ---------- скрытая мина ----------
-// Попадание решает сам движок или, если клетка неизвестна, сообщение владельца: x — была ли взята заминированная фигура,
-// v: { id, s } — какая (sha256(s + ':' + id) === h).
-function mineHit(pos, c, act) {
-  const f = pos.fx.find(f => f.kind === 'mine' && f.owner !== c)
-  const hits = (pos.hits ?? []).filter(h => f && pos.pc[h.id].c === f.owner)
-  if (!f || !hits.length) return act.x ? null : {}
-  if (f.pid !== null) {
-    const h = hits.find(h => h.id === f.pid), x = +!!h
-    if (act.x !== undefined && act.x !== x) return null
-    return { x, h, f, ...(x && f.s && { v: { id: f.pid, s: f.s } }) }
-  }
-  if (act.x === undefined) return { need: true }
-  if (act.x === 0) return { x: 0, f }
-  const v = act.v, h = v && hits.find(h => h.id === v.id)
-  return act.x === 1 && h && typeof v.s === 'string' && f.h && sha256(v.s + ':' + v.id) === f.h ? { x: 1, h, v: { id: v.id, s: v.s }, f } : null
-}
-
 // Одна очередь без оценки конца партии. raw описывает итог шагов.
 function turn(S, raw, act = {}) {
   const c = S.pos.turn, n = S.led.played[c] + 1, base = raw.base ?? S.pos, events = []
-  const power = raw.power ?? -1, info = mineHit(raw.pos, c, act)
-  if (!info || info.need) return info
+  const power = raw.power ?? -1
   let { pos } = raw, burned = S.led.burned, boom = false
   if (raw.m?.exit !== undefined) {
     const g = pos.fx.find(f => f.kind === 'gates' && f.owner === c)
     if (g) burned = [...burned, g.eid]
     events.push('Пройдены ворота')
-  }
-  if (info.x) {
-    burned = [...burned, info.f.eid]
-    const by = info.h.by
-    if (by && pos.pc[by].t !== 'k' && !pos.pc[by].fate) {
-      const q = edit(pos)
-      // Взрыв раньше превращения, поэтому погибла ещё пешка.
-      if (raw.m?.promo && raw.m.id === by) q.pc[by] = { ...q.pc[by], t: 'p' }
-      K.qKill(q, by, 'power', info.f.pid ?? info.v?.id ?? null)
-      if (!inCheck(q, c)) { pos = fixRights(q); boom = true }
-    }
-    events.push(boom ? 'Мина взорвалась' : 'Мина погасла')
   }
   let led = { ...passed(S.led, c), burned }
   if (power >= 0 && !raw.free) {
@@ -395,7 +374,25 @@ function turn(S, raw, act = {}) {
     led.lock = { ...led.lock, [c]: n + 1 }
   } else if (power >= 0 && !S.shown[c]) events.unshift(unveiled(S.sets[c]))
   const { m } = raw
-  const end = raw.undo ? pos : endTurn(base, pos, c, led, { m }, events)
+  const finished = raw.undo ? pos : endTurn(base, pos, c, led, { m }, events)
+  const resolved = resolveBombs(S,finished,raw,act)
+  if (!resolved || resolved.need) return resolved
+  const { end, info, visual } = resolved
+  if (resolved.burned.length) led = { ...led, burned:[...led.burned,...resolved.burned] }
+  boom = !!visual?.blasts.length
+  if (boom) events.push('Взрыв: ' + visual.blasts.map(b => name(b.sq)).join(', '))
+  if (end.blastCheck) events.push('Взрыв открыл шах. Ответьте на него обычным ходом')
+  if (visual?.rewind) {
+    const index = S.line.findLastIndex(x => x.planted === visual.rewind.eid)
+    const anchor = S.line[index]
+    if (!anchor) return null
+    events.push('Bites the Dust: время возвращено к установке бомбы')
+    return {
+      S:{...S,pos:anchor.pos,led:anchor.ledger,line:S.line.slice(0,index),side:null,gift:null,fork:null,
+        shown:power < 0 ? S.shown : {...S.shown,[c]:true}},
+      info,events,visual,span:[m?.from ?? null,m ? dest(m) : null],captured:true
+    }
+  }
   // Звезда открывается по сумме потерь и остаётся открытой, даже если фигуры потом вернутся.
   for (const x of ['w', 'b']) if (!led.open[x] && lossOf(end, x) >= STAR_LOSS) {
     led.open = { ...led.open, [x]: true }
@@ -408,6 +405,10 @@ function turn(S, raw, act = {}) {
     id && base.pc[id].c === c && end.at[i] !== id && end.at.includes(id))])
   // Для Вето сохраняем исходный снимок и только открытые шаги серий, без закрытых выборов.
   const rewind = {}
+  if (power === 2 && S.sets[c] === 'charge') {
+    rewind.planted = raw.pos.fx.find(f => f.owner === c && f.dust).eid
+    rewind.ledger = S.led
+  }
   if (raw.base && raw.base !== S.pos) rewind.beforeRewrite = S.pos
   if (power >= 0 && ['pause', 'speed'].includes(S.sets[c])) {
     const steps = (act.k ?? []).filter(x => typeof x === 'string' && /^[a-h][1-8][a-h][1-8]/.test(x))
@@ -416,7 +417,7 @@ function turn(S, raw, act = {}) {
   const line = [...(raw.line ?? S.line), { c, pos: base, travel, ...rewind, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
   return {
     S: { ...S, pos: end, led, line, gift: null, fork: null, shown: power < 0 ? S.shown : { ...S.shown, [c]: true } },
-    info, events, boom, span: raw.span ?? [m?.from ?? null, m ? dest(m) : null],
+    info, events, boom, visual, span: raw.span ?? [m?.from ?? null, m ? dest(m) : null],
     captured: Object.entries(end.pc).some(([id, p]) => p.fate && p.fate !== 'hidden' && !base.pc[id]?.fate)
   }
 }
@@ -465,22 +466,19 @@ function rawOf(S, act) {
   if (!raw) return null
   const P = POWERS[S.sets[S.pos.turn]][act.p]
   // Подрыв своей мины: соль известна своей программе, сопернику она нужна для проверки.
-  if (S.sets[S.pos.turn] === 'charge' && act.p === 1 && act.k[0] === 'm' && act.s === undefined) {
-    const f = S.pos.fx.find(f => f.kind === 'mine' && f.owner === S.pos.turn)
-    if (typeof f?.s === 'string') act = { ...act, s: f.s }
-  }
   if (P.check && !P.check(S, act, raw, X)) return null
-  const mine = act.p === 0 && S.sets[S.pos.turn] === 'charge', veiled = act.k[0] === null
+  const mine = [0,2].includes(act.p) && S.sets[S.pos.turn] === 'charge', veiled = act.k[0] === null
   const hidden = mine ? 'mine' : epitaph && !response ? 'foresight.mark' : null
+  if (act.h && !hidden) return null
   if (veiled && typeof act.h !== 'string') return null
   // После двоеточия стоят цели, поэтому запись мины другая: иначе клетку хода приняли бы за место мины.
   const title = response ? 'Эпитафия сбылась' : titleOf(S, act.p)
-  const note = mine ? `Мина поставлена · ${raw.note}` : `${title}: ${raw.note ?? ''}`
+  const note = mine ? `${act.p === 2 ? 'Bites the Dust' : 'Мина поставлена'} · ${raw.note}` : `${title}: ${raw.note ?? ''}`
   const out = { ...raw, power: act.p, act: { p: act.p, k: [...act.k] }, note }
   if (act.s !== undefined && !hidden) out.act.s = act.s
   if (hidden && act.h) {
     const seal = { h: act.h, ...(!veiled && act.s && { s: act.s }) }
-    if (seal.s && sha256(seal.s + ':' + S.pos.at[act.k[0]]) !== seal.h) return null
+    if (seal.s && sha256(seal.s + ':' + target(S.pos,act.k[0])) !== seal.h) return null
     const eid = raw.pos.fx.findLast(f => f.kind === hidden && f.owner === S.pos.turn)?.eid
     out.pos = { ...raw.pos, fx: raw.pos.fx.map(f => (f.eid === eid ? { ...f, ...seal } : f)) }
     Object.assign(out.act, seal)
@@ -569,12 +567,14 @@ export function apply(S, act) {
   const side = act.b === undefined ? null : sideStep(S, act.b)
   if (act.b !== undefined && !side) return null
   const done = turn(S, raw, act)
-  if (!done || done.need) return done && { need: true }
+  if (!done || done.need) return done && { need: true, ...(done.y && {y:done.y}) }
   let out = done.S, text = raw.note
   const { info, events } = done, full = { ...raw.act }
   if (info.x !== undefined) { full.x = info.x; if (info.v) full.v = info.v }
+  if (info.y) full.y = info.y
+  if (done.visual?.rewind) text += ' ↶ Bites the Dust'
   if (done.boom) text += ' ✸'
-  if (raw.side) {
+  if (raw.side && !done.visual?.rewind) {
     const open = some(raw.side, other(c))
     out = { ...out, side: open ? { by: c, pos: raw.side, left: 3 } : null }
     events.push(open ? 'Открыта вторая доска' : 'Вторая доска сразу закрыта')
@@ -584,7 +584,7 @@ export function apply(S, act) {
   // Ответ оставляем в записи: программа, не знающая набора соперника, могла ещё не видеть мата.
   if (side) full.b = act.b
   if (result) out = { ...out, side: null, result }
-  else if (S.side) {
+  else if (S.side && !done.visual?.rewind) {
     if (!side) return null
     out = { ...out, side: side.side, gift: side.gift }
     if (!side.side) {
@@ -596,7 +596,7 @@ export function apply(S, act) {
   out = sealed(out)
   const end = suffix(out)
   text += end + (side && !result ? ` · вторая доска: ${side.text}` : '')
-  return { S: out, rec: { act: full, c, cells: [{ c, text }], from: done.span[0], to: done.span[1], captured: done.captured, check: !!end, events } }
+  return { S: out, rec: { act: full, ...(done.visual && {bombs:done.visual}), c, cells: [{ c, text }], from: done.span[0], to: done.span[1], captured: done.captured, check: !!end, events } }
 }
 
 export function textOf(S, act) {

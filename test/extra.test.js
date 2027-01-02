@@ -122,8 +122,9 @@ function checkScenes(args,same=true) {
  const T=new Time(); T.mode=mode
  const men=menOf(args.before)
  const A=stage({
-   T, mute(){},line(){return {el:{},ink:{},len:25}}, dust(){}, men:new Map(), c:s=>[s%8*100+50,750-100*(s>>3)],
+   T, mute(){},line(){return {el:{},ink:{},len:25}}, dust(){}, men:new Map(men.map(m=>[m.id,{...m,root:{}}])), c:s=>[s%8*100+50,750-100*(s>>3)],
    put(layer,x,y,html){ assert.ok(!/undefined|NaN/.test(html)); return any },
+   jump(id,to){this.slide(id,to);return this.men.get(id)},
    slide(id,to){men.find(m=>m.id===id).sq=to},
    turn(id,ch){men.find(m=>m.id===id).ch=ch},
    off(id){men.splice(men.findIndex(m=>m.id===id),1)},
@@ -147,7 +148,7 @@ function checkScenes(args,same=true) {
  const intro=introOf(p,mode)
  T.frame()
  const held=intro?windup(A,p,t0,t0+intro,{mode,star:p.id.endsWith('2')}):{}
- T.frame(t0+intro,DUR[mode].k)
+ T.frame(t0+intro,p.id==='chargeAfter'?1:DUR[mode].k)
  const e=T.map(SCENES[p.id](A,p,t0+intro))
  T.frame()
  assert.ok(e<=t0+d+1,`${p.id}: сцена до ${e}, место до ${t0+d}`)

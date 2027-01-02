@@ -68,8 +68,7 @@ test('скачки вперёд и назад используют снимки 
     const order = reverse ? [3, 2, 1] : [1, 3]
     const end = historyJump(S, order.map(i => ({ board: Array(i).fill(null).concat('K') })), reverse)
     assert.deepEqual(seen, order)
-    assert.equal(T.events[0].kind, reverse ? 'chargeRewind' : 'foreSkip')
-    assert.equal(T.events.length, 1)
+    assert.deepEqual(T.events.map(e=>e.kind),reverse ? ['chargeBoom','chargeRewind'] : ['foreSkip'])
     if (!reverse) assert.equal(end, 840)
     assert.ok([...T.tracks.values()].some(p => reverse ? p.rotate : p.translate))
     for (const props of T.tracks.values()) for (const keys of Object.values(props)) {

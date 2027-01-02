@@ -161,6 +161,7 @@ export function qCapture(q, by, id) {
 }
 // Перемещение живой фигуры на to; prev — откуда ушла.
 export function qMove(q, id, to) {
+  if (q.fx.some(f => f.kind === 'mine')) q.visits = [...(q.visits ?? []),to]
   q.travel = [...(q.travel ?? []), id]
   const from = q.at.indexOf(id)
   if (from >= 0) q.at[from] = 0
@@ -316,6 +317,7 @@ export const find = (pos, c, str) => legal(pos, c).find(m => m.str === str) ?? n
 
 export function doMove(pos, m) {
   const q = edit(pos), p = q.pc[m.id], to = dest(m)
+  if (pos.fx.some(f => f.kind === 'mine')) q.visits = [...(pos.visits ?? []),m.to,to]
   q.travel = [...(pos.travel ?? []), m.id]
   if (m.cap) qCapture(q, m.id, m.cap)
   q.at[m.from] = 0

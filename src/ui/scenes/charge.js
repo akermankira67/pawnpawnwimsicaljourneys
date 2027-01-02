@@ -1,3 +1,4 @@
+import { bombScene } from '../bomb-effects.js'
 // Сцены: «Откат» набора «Заряд» и следствия мины: взрыв и тихое погасание. Мина и «Подрыв» идут общей сценой (extra.js).
 // Каждая сцена: (S — сцена доски A, p — пункт плана, t — начало в мс, B — вторая доска или null, card — карточка соперника) → конец.
 // Время — в мс сцены: каркас растягивает его в k раз и вставляет град ударов (S.smash), см. «API для авторов сцен» в docs/vfx-contract.md.
@@ -8,8 +9,8 @@ import { COAL, HIT, NS, OUT, ROSE, SOFT, TAU, angle, art, circle, clamp, crack, 
 // режим «пауза» останавливает часы у обеих программ. После выпуска изменение требует поднять PROTOCOL.
 // Постановка в мс сцены: мина ~760 (+ход), подрыв ~1000, откат ~1420, взрыв ~1360 с ходом, погасание ~1050.
 export const dur = {
-  loud: { charge2: 3400, boom: 2300, boomQuiet: 1800 },
-  full: { charge2: 2200, boom: 1700, boomQuiet: 1300 }
+  loud: { chargeAfter: 3050, charge2: 3400, boom: 2300, boomQuiet: 1800 },
+  full: { chargeAfter: 3050, charge2: 2200, boom: 1700, boomQuiet: 1300 }
 }
 
 const INK = '#17111f', SMOKE = '#5a5062', ASH = '#8d8494'
@@ -148,12 +149,22 @@ function detonator(S, x, y, k, t0, press, t1) {
 }
 
 export const scenes = {
+  chargeAfter: bombScene,
 
   // ---------- откат ----------
   // 0–200 большая кнопка; 100–440 циферблат вырастает из последнего действия и встаёт в середину; 220–1000 стрелки
   // и спицы крутятся назад; 260–910 ходы отматываются в обратном порядке со следами; 930 кадры истории сгорают;
   // 1040 циферблат схлопывается; затем новый ход с ударом.
   charge2(S, p, t) {
+    if (!p.undo) {
+      if (p.own && p.squares?.length) {
+        const [x,y] = S.c(p.squares[0])
+        const seal = S.put(S.air,x,y,circle(42,'fill="none" stroke="#ff74aa" stroke-width="6"')+SEAL)
+        S.T.show(seal,t,t+510,100,110)
+      }
+      S.T.event(t,'sound',{kind:'chargeArm'})
+      return p.move ? S.move(p.move,t+510,180) : t+510
+    }
     const { T } = S, last = p.undo[0].moved[0] ?? p.undo[1]?.moved[0], [ox, oy] = last ? S.c(last.to) : [400, 400], end = t + 1180
     S.panel(t + 90, end - 30, ROSE)
     detonator(S, clamp(ox, 70, 730), clamp(oy, 90, 700), 1.9, t, t + 130, t + 260)
@@ -339,7 +350,8 @@ export const scenes = {
 }
 
 export const words = {
-  charge2: () => ['Откат: прошлый ход отменён,', 'сыгран другой'],
+  charge2: p => p.undo ? ['Откат: прошлый ход отменён,', 'сыгран другой'] : ['Bites the Dust'],
+  chargeAfter: p => p.rewind ? ['Bites the Dust · время обращено вспять'] : p.blasts.length ? ['Взрыв · 3×3'] : [],
   boom: () => 'Мина взорвалась: сняты обе фигуры',
   boomQuiet: () => 'Мина погасла без взрыва'
 }

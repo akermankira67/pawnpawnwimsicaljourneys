@@ -32,15 +32,14 @@ function walk(S, p, k = [], budget = { n: 3000 }) {
   else assert.ok(picks.length, 'тупик ' + JSON.stringify(k))
   for (const x of picks) walk(S, p, [...k, x], budget)
 }
-test('мина: взрыв при взятии, замена прежней, под шахом нельзя', () => {
+test('бомба: взрыв, запрет замены и установки под шахом', () => {
   const S = go(game('charge', 'pause', '4k3/8/8/4p3/3N4/8/8/4K3 w - - 0 1'), { p: 0, k: [s('d4'), 'e1d1'] })
-  assert.deepEqual(S.pos.fx.map(f => [f.kind, f.pid, f.until]), [['mine', idAt(S, 'd4'), 3]])
+  assert.deepEqual(S.pos.fx.map(f => [f.kind, f.pid, f.until]), [['mine', idAt(S, 'd4'), 1e9]])
   const { S: T, rec } = play(S, 'e5d4')
   assert.deepEqual([at(T, 'd4'), rec.act.x, T.pos.fx.length, T.led.burned.length], [null, 1, 0, 1])
   assert.equal(Object.values(T.pos.pc).find(p => p.c === 'b' && p.t === 'p').lost.cause, 'power')
-  // Новая мина заменяет прежнюю.
-  const R = go(game('charge', 'pause'), { p: 0, k: [s('b1'), 'b1c3'] }, 'a7a6', { p: 0, k: [s('g1'), 'g1f3'] })
-  assert.deepEqual(R.pos.fx.filter(f => f.kind === 'mine').map(f => f.pid), [idAt(R, 'f3')])
+  const R = go(game('charge', 'pause'), { p: 0, k: [s('b1'), 'b1c3'] }, 'a7a6')
+  assert.deepEqual(P.status(R,'w').map(a=>a.ready),[false,false,false])
   // Король не заряжается, в записи нет клетки.
   assert.equal(squares(game('charge', 'pause'), 0).includes('e1'), false)
   assert.equal(play(game('charge', 'pause'), { p: 0, k: [s('b1'), 'e2e4'] }).rec.cells[0].text, 'Мина поставлена · e4')
@@ -64,56 +63,61 @@ test('скрытая мина: чужая программа не знает к�
   assert.equal(at(b.S, 'd4'), null)
 })
 
-test('подрыв пешки: до двух соседних врагов на выбор', () => {
-  const S = game('charge', 'pause', '4k3/8/8/3nbr2/4P3/8/8/4K3 w - - 0 1')
-  assert.deepEqual(P.next(S, 1, []).opt.map(o => o.v), ['p'])
-  assert.deepEqual(squares(S, 1, ['p']), ['e4'])
-  assert.deepEqual(squares(S, 1, ['p', s('e4')]), ['d5', 'e5', 'f5'])
-  assert.equal(P.next(S, 1, ['p', s('e4')]).end, true)
-  const T = go(S, { p: 1, k: ['p', s('e4'), s('d5'), s('f5')] })
-  assert.deepEqual(['e4', 'd5', 'e5', 'f5'].map(x => at(T, x)), [null, null, 'b', null])
-  const gone = Object.values(T.pos.pc).filter(p => p.fate).map(p => [p.t, p.lost.cause]).sort()
-  assert.deepEqual(gone, [['n', 'power'], ['p', 'sacrifice'], ['r', 'power']])
-  assert.equal(T.pos.turn, 'b')
-  no(S, { p: 1, k: ['p', s('e4'), s('d5'), s('f5'), s('e5')] })
-  no(S, { p: 1, k: ['p', s('e4'), s('d5'), s('d5')] })
-  assert.equal(at(go(S, { p: 1, k: ['p', s('e4')] }), 'e4'), null)
+test('Ловушка на пустой клетке поражает обе стороны и оставляет королей', () => {
+  const S=game('charge','pause','8/8/8/2pk4/2N1p3/8/7P/4K3 w - - 0 1')
+  const B=go(S,{p:0,k:[s('d4'),'h2h3']})
+  const T=go(B,'d5d4')
+  assert.deepEqual(['d4','c5','e4','c4'].map(q=>at(T,q)),['k',null,null,null])
 })
 
-test('подрыв мины: все соседние враги, чужая программа проверяет соль', () => {
-  const fen = '4k3/8/8/2pnb3/3N4/8/7P/4K3 w - - 0 1'
-  const S = game('charge', 'pause', fen), pid = idAt(S, 'd4'), h = sha256('x:' + pid)
-  const open = go(S, { p: 0, k: [s('d4'), 'e1d1'], h, s: 'x' }, 'e8f8')
-  const veiled = go(game('charge', 'pause', fen), { p: 0, k: [null, 'e1d1'], h }, 'e8f8')
-  assert.deepEqual(P.next(open, 1, []).opt.map(o => o.v), ['p', 'm'])
-  assert.deepEqual(squares(open, 1, ['m']), ['d4'])
-  assert.deepEqual(squares(veiled, 1, ['m']), ['d4', 'h2'])
-  // Своя программа знает соль сама и дописывает её в действие.
-  assert.equal(play(open, { p: 1, k: ['m', s('d4')] }).rec.act.s, 'x')
-  no(open, { p: 1, k: ['m', s('d4')], s: 'y' })
-  no(veiled, { p: 1, k: ['m', s('h2')], s: 'x' })
-  const a = play(open, { p: 1, k: ['m', s('d4')], s: 'x' })
-  assert.deepEqual(['d4', 'c5', 'd5', 'e5', 'h2'].map(x => at(a.S, x)), [null, null, null, null, 'P'])
-  assert.equal(a.S.pos.fx.length, 0)
-  const b = P.apply(veiled, a.rec.act)
-  assert.deepEqual(b.S.pos, a.S.pos)
+test('Пузырь проходит по две клетки, останавливается на первой занятой или на краю',()=>{
+  const S=game('charge','pause','1k6/p5b1/8/8/8/8/1B2P3/1K6 w - - 0 1')
+  const A=go(S,{p:1,k:[s('b2'),s('c3')]})
+  assert.equal(A.pos.fx[0].sq,s('d4'))
+  const B=go(A,'a7a6')
+  assert.equal(B.pos.fx[0].sq,s('f6'))
+  assert.ok(P.status(B,'w').every(x=>!x.ready))
+  const {S:C,rec}=play(B,'e2e3')
+  assert.equal(C.pos.fx.length,0)
+  assert.equal(at(C,'g7'),null)
+  assert.equal(rec.bombs.blasts[0].sq,s('g7'))
+  const edge=play(S,{p:1,k:[s('b2'),s('a3')]})
+  assert.equal(edge.rec.bombs.blasts[0].sq,s('a3'))
+  assert.equal(at(edge.S,'b2'),null)
 })
 
-test('откат: возврат погибших и другой обычный ход, звезда соперника — граница', () => {
-  const S = go(game('charge', 'pause', '4k3/8/3p4/8/8/5N2/P7/4K3 w - - 0 1'), 'f3e5', 'd6e5')
-  assert.equal(P.canRestore(S, 'w'), true)
-  no(S, { p: 2, k: ['f3e5'] })
-  const T = go(S, { p: 2, k: ['f3g5'] })
-  assert.deepEqual(['f3', 'g5', 'd6', 'e5'].map(x => at(T, x)), [null, 'N', 'p', null])
-  assert.deepEqual([T.pos.turn, T.led.played.w, T.led.ready.w[2] > 4, T.line.length], ['b', 2, true, 1])
-  assert.equal(Object.values(T.pos.pc).some(p => p.fate), false)
-  // Откат чёрных (звезда) закрывает белым путь назад через неё.
-  const U = go(game('charge', 'charge', '4k3/8/3p4/8/8/5N2/P7/4K3 w - - 0 1'), 'a2a3', 'e8d8', 'f3e5', { p: 2, k: ['e8e7'] })
-  assert.deepEqual([at(U, 'f3'), at(U, 'e7'), at(U, 'a3')], ['N', 'k', 'P'])
-  assert.equal(P.status(U, 'w')[2].ready, false)
+test('Bites the Dust: носитель перемещается, захват возвращает момент установки и выбор умения',()=>{
+  const S=game('charge','pause')
+  const A=go(S,{p:2,k:[s('e2'),'e2e4']},'d7d5','a2a3')
+  const {S:B,rec}=play(A,'d5e4')
+  assert.equal(rec.bombs.rewind.sq,s('e4'))
+  assert.deepEqual(B.pos,S.pos)
+  assert.deepEqual(B.led,S.led)
+  assert.ok(P.status(B,'w').every(x=>x.ready))
+  go(B,{p:2,k:[s('g1'),'g1f3']})
+  go(B,{p:1,k:[s('a2'),s('a3')]})
 })
 
-test('подрыв и мина: все выборы ведут к завершению', () => {
+test('Секретные цели сверяются при срабатывании на обеих программах',()=>{
+  for(const p of [0,2]) {
+    const S=game('charge','pause')
+    const cell=p?s('e2'):s('d5'), id=p?S.pos.at[cell]:'q'+cell
+    const h=sha256('salt:'+id)
+    const a=go(S,{p,k:[cell,'e2e4'],h,s:'salt'})
+    const b=go(S,{p,k:[null,'e2e4'],h})
+    assert.equal(a.key,b.key)
+    const act={m:'d7d5'}
+    const x=play(a,act)
+    let y=play(b,x.rec.act)
+    if(p){
+      const A=go(x.S,'a2a3'),B=go(y.S,'a2a3')
+      const r=play(A,'d5e4')
+      assert.deepEqual(play(B,r.rec.act).S.pos,r.S.pos)
+    }else assert.deepEqual(y.S.pos,x.S.pos)
+  }
+})
+
+test('пузырь и мина: все выборы ведут к завершению', () => {
   const S = game('charge', 'pause', '4k3/8/8/2pnbr2/3NP3/8/8/4K3 w - - 0 1')
   walk(S, 0)
   walk(S, 1)

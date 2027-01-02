@@ -1,25 +1,12 @@
 import { menOf } from './vfx-plan.js'
-import { circle, shape, ticks, px, ROSE } from './vfx-scenes.js'
+import { rewindBoard } from './bomb-effects.js'
+import { shape, px } from './vfx-scenes.js'
 
 // Снимки в порядке просмотра. Обе доски используют ориентацию текущего поля.
 export function historyJump(S, states, reverse) {
   const { T } = S
   const sheets = states.map(s => S.sheet(s.pos ? menOf(s) : s.board.flatMap((ch, sq) => ch ? [{ ch, sq }] : [])))
-  if (reverse) {
-    const end = 800
-    sheets.forEach((sheet, i) => {
-      const t = 650 * i / (sheets.length - 1)
-      T.show(S.put(S.crew, 0, 0, sheet), t, null, i ? 80 : 0)
-    })
-    const ink = `stroke="${ROSE}" stroke-width="7" fill="none"`
-    const dial = S.put(S.air, 400, 400, circle(312, 'fill="#30092d" fill-opacity=".52"') +
-      circle(302, ink) + shape(ticks(290, 60, 16) + ticks(290, 12, 38), ink))
-    const hand = S.put(S.air, 400, 400, shape('M0 30V-247M-14 -218L0 -247L14 -218', 'stroke="white" stroke-width="10" fill="none"') + circle(16, `fill="${ROSE}"`))
-    T.show(dial, 0, end, 70, 140).show(hand, 0, end, 70, 140)
-    T.to(hand, 'rotate', 0, end, '-1080deg')
-    T.event(0, 'sound', { kind: 'chargeRewind', dur: 760 })
-    return end
-  }
+  if (reverse) return rewindBoard(S,sheets)
 
   // Одна лента под неподвижной маской. Меняем снимок в самой густой части мазка.
   const end = 840, cut = 410

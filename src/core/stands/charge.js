@@ -1,90 +1,128 @@
-// Набор charge · Killer Queen: мина, подрыв, откат.
-// Мину (подрыв при взятии, гашение королём и при вскрытом шахе) обрабатывает ядро; клетка мины скрыта от соперника.
-import { edit, qKill, own, adjacent, isFoe, entry, addFx, source, name, fixRights, OPEN } from '../kit.js'
+// Killer Queen. Секретная цель — id фигуры или строка q0…q63 для пустого поля.
+// На стороне соперника до срабатывания хранится только обязательство и pid:null.
+import { CELLS, DIRS, FOREVER, OPEN, addFx, adjacent, edit, entry, inCheck, fixRights, offset, other, own, qKill, wall, name } from '../kit.js'
 import { sha256 } from '../sha256.js'
 
-// Своя активная мина (в чужой программе pid === null).
-const mineOf = (pos, c) => pos.fx.find(f => f.kind === 'mine' && f.owner === c)
+export const target = (pos, s) => pos.at[s] || 'q' + s
+export const armed = (pos, c) => pos.fx.some(f => f.owner === c && ['mine','charge.bubble'].includes(f.kind))
+const why = S => armed(S.pos,S.pos.turn) ? 'Сначала должна сработать установленная бомба' : null
 
-// Мина: тайно заряди любую свою фигуру на три хода соперника. Новая мина заменяет прежнюю.
-// Эффект мины обязан быть последним в fx: в чужой программе ядро обнулит у него pid.
-const mine = {
-  say: ['Выберите свою фигуру для мины', OPEN],
-  calm: true,
-  list: S => {
-    const c = S.pos.turn, foe = c === 'w' ? 'b' : 'w'
-    const base = { ...S.pos, fx: S.pos.fx.filter(f => !(f.kind === 'mine' && f.owner === c)) }
-    // Клетка не попадает в запись: note пустой, span берётся из обычного хода.
-    return own(S.pos, c).map(({ s, id }) => entry(S, [s], addFx(S, base, 'mine', foe, 3, { pid: id }), { then: true, note: '' }))
+function plant(dust) {
+  return {
+    why, calm:true,
+    say:[dust ? 'Выберите носителя Bites the Dust' : 'Выберите свою фигуру или пустое поле', OPEN],
+    list(S) {
+      const c = S.pos.turn
+      const cells = own(S.pos,c).map(m => m.s)
+      if (!dust) cells.push(...CELLS.filter(s => !S.pos.at[s] && !wall(S.pos,s)))
+      return cells.map(s => entry(S,[s],addFx(S,S.pos,'mine',other(c),FOREVER,{
+        pid:target(S.pos,s), dust
+      }),{ then:true, note:'' }))
+    }
   }
 }
 
-// Взрыв фигуры id вместе с врагами на клетках cells.
-function blast(pos, id, cells) {
-  const q = edit(pos)
-  for (const t of cells) qKill(q, q.at[t], 'power', id)
-  qKill(q, id, 'sacrifice', id)
-  return fixRights(q)
-}
-// Все упорядоченные выборки до n элементов (без пустой).
-const picks = (list, n) => n ? list.flatMap(a => [[a], ...picks(list.filter(b => b !== a), n - 1).map(r => [a, ...r])]) : []
-
-// Подрыв: пешка без подготовки (до двух соседних врагов на выбор) или фигура с миной (все соседние враги).
-// Первый выбор — режим: 'p' — пешка, 'm' — мина. Чужая программа не знает, где мина, поэтому предлагает любую
-// свою фигуру, а действие проверяет по ответу владельца act.s: sha256(s + ':' + id) === h.
-const detonate = {
-  say: ['Что взорвать', 'Выберите фигуру', 'Выберите соседнего врага', 'Выберите второго соседнего врага'],
-  labels: { p: 'Пешку', m: 'Мину' },
-  list: S => {
-    const c = S.pos.turn, pos = S.pos, out = []
-    for (const { s, id } of own(pos, c, 'p')) {
-      if (!source(pos, id)) continue
-      const near = adjacent(s).filter(t => isFoe(pos, c, t))
-      out.push(entry(S, ['p', s], blast(pos, id, []), { note: name(s) }))
-      // Одна и та же пара в любом порядке даёт один результат: позицию считаем по набору клеток.
-      const done = new Map()
-      for (const k of picks(near, 2)) {
-        const key = [...k].sort((a, b) => a - b).join()
-        if (!done.has(key)) done.set(key, blast(pos, id, k))
-        out.push(entry(S, ['p', s, ...k], done.get(key), { note: [s, ...k].map(name).join(' · ') }))
-      }
-    }
-    const f = mineOf(pos, c)
-    if (f) {
-      const list = f.pid === null ? own(pos, c) : own(pos, c).filter(x => x.id === f.pid)
-      for (const { s, id } of list) {
-        if (!source(pos, id)) continue
-        const q = blast(pos, id, adjacent(s).filter(t => isFoe(pos, c, t)))
-        q.fx = q.fx.filter(x => x.eid !== f.eid)
-        out.push(entry(S, ['m', s], q, { note: name(s) + ' ✸' }))
-      }
-    }
-    return out
-  },
-  // Мину подтверждает соль: так обе программы видят одно и то же действие.
-  check: (S, act) => {
-    if (act.k[0] !== 'm') return true
-    const f = mineOf(S.pos, S.pos.turn), id = S.pos.at[act.k[1]]
-    if (!f) return false
-    if (f.h) return typeof act.s === 'string' && sha256(act.s + ':' + id) === f.h
-    return f.pid === id
+const bubble = {
+  why, say:['Выберите свою фигуру','Выберите соседнее поле по направлению выстрела'],
+  list(S) {
+    const c = S.pos.turn
+    return own(S.pos,c,'pnbrqk').flatMap(({s}) => DIRS.flatMap(([dx,dy]) => {
+      const to = offset(s,dx,dy)
+      if (to < 0) return []
+      const q = addFx(S,S.pos,'charge.bubble',c,FOREVER,{ sq:s, dx, dy })
+      return [entry(S,[s,to],q,{ note:'Пузырь ' + name(s) + ' → ' + name(to) })]
+    }))
   }
 }
 
-// Откат — готовое умение ядра: начало своего прошлого хода (с погибшими с того момента) и другой обычный ход.
-const rewind = { core: 'rewind' }
+function trigger(f, id, pos, visits) {
+  if (typeof id === 'string' && /^q\d+$/.test(id)) {
+    const sq = Number(id.slice(1))
+    return !f.dust && visits.has(sq) ? sq : -1
+  }
+  const p = pos.pc[id]
+  if (!p || p.c !== f.owner || !p.fate || p.fate === 'hidden') return -1
+  return p.lost.sq
+}
+
+// Сначала движутся пузыри. Взрыв может уничтожить носителя другой бомбы.
+export function resolveBombs(S, end, raw, act) {
+  const c = S.pos.turn, fx = end.fx
+  const trail = [], blasts = [], burned = [], info = {}
+  if (!fx.some(f => f.kind === 'mine' || f.kind === 'charge.bubble')) return act.x || act.y ? null : { end, info, burned }
+  let q = edit(end)
+  const visits = new Set(raw.pos.visits ?? [])
+  q.at.forEach((id,s) => { if (id && S.pos.at[s] !== id) visits.add(s) })
+  function drop(f) {
+    burned.push(f.eid)
+    q.fx = q.fx.filter(x => x.eid !== f.eid)
+  }
+  function explode(sq) {
+    const dead = []
+    for (const cell of [sq,...adjacent(sq)]) {
+      const id = q.at[cell]
+      if (!id || q.pc[id].t === 'k') continue
+      dead.push({ id, sq:cell })
+      if (raw.m?.promo && raw.m.id === id) q.pc[id] = {...q.pc[id],t:"p"}
+      qKill(q,id,'power')
+    }
+    blasts.push({sq,dead})
+  }
+  for (const f of fx.filter(x => x.kind === 'charge.bubble')) {
+    if (burned.includes(f.eid)) continue
+    let s = f.sq
+    const path = [s]
+    trail.push(path)
+    const blocked = () => q.at[s] || wall(q,s) || q.fx.some(b => b.kind === f.kind && b.eid !== f.eid && b.sq === s)
+    let hit = S.pos.fx.some(b => b.eid === f.eid) && blocked()
+    for (let i=0; i<2 && !hit; i++) {
+      s = offset(s,f.dx,f.dy)
+      if (s < 0) break
+      path.push(s)
+      hit = blocked() || offset(s,f.dx,f.dy) < 0
+    }
+    if (s < 0 || hit) {
+      drop(f)
+      if (hit) {
+        for (const b of q.fx.filter(x => x.kind === f.kind && x.sq === s)) drop(b)
+        explode(s)
+      }
+    } else q.fx = q.fx.map(x => x.eid === f.eid ? {...x,sq:s} : x)
+  }
+  const mines = q.fx.filter(f => f.kind === 'mine')
+  const pending = new Set(mines)
+  let rewind = null
+  for (let pass=0; pass<2; pass++) for (const f of mines) {
+    if (!pending.has(f)) continue
+    const mine = f.owner === c
+    const proof = mine ? act.y : act.v
+    const id = f.pid ?? proof?.id
+    const sq = trigger(f,id,q,visits)
+    if (sq < 0) continue
+    if (f.pid === null && (!f.h || !proof || sha256(proof.s + ':' + id) !== f.h)) return null
+    const v = f.s ? {id,s:f.s} : proof
+    if (mine) { if (v) info.y = v }
+    else { info.x = 1; if (v) info.v = v }
+    pending.delete(f)
+    drop(f)
+    if (!f.dust) explode(sq)
+    else if (q.pc[id].lost.cause === 'capture') rewind = { eid:f.eid, sq }
+  }
+  const foe = mines.find(f => f.owner !== c)
+  if (foe && !info.x && (!foe.dust || Object.entries(q.pc).some(([id,p]) => p.c === foe.owner && p.fate && !S.pos.pc[id]?.fate))) {
+    if (foe.pid === null && act.x === undefined) return {need:true, y:info.y}
+    info.x = 0
+  }
+  if ((act.x ?? 0) !== (info.x ?? 0) && act.x !== undefined || act.y && !info.y) return null
+  const visual = trail.length || blasts.length || rewind ? { trail, blasts, rewind, at:end.at, types:end.at.map(id => id ? end.pc[id].t : null) } : null
+  q = fixRights(edit(q))
+  // Если взрыв открыл шах сходившему, он должен сразу ответить.
+  if (blasts.length && inCheck(q,c)) q = {...q,turn:c,ep:null,blastCheck:true}
+  return {end:q, info, burned, visual}
+}
 
 export default {
-  powers: [mine, detonate, rewind],
-  // Откат возвращает фигуры, погибшие после начала своего прошлого хода (обеих сторон).
-  restore: (S, c, both, X) => {
-    if ((!S.unlock && !S.led.open[c]) || S.side) return false
-    const n = S.led.played[c] + 1
-    if (!S.unlock && (n < S.led.ready[c][2] || n <= S.led.lock[c])) return false
-    const i = X.rewind(S, c)
-    const died = i >= 0 && Object.entries(S.line[i].pos.pc).some(([id, p]) => (both || p.c === c) && !p.fate && S.pos.pc[id]?.fate && S.pos.pc[id].fate !== 'hidden')
-    if (died) return true
-    // До своей очереди соперник ещё может взять фигуру, и откат её вернёт.
-    return S.pos.turn !== c && i >= 0 && own(S.pos, c).length > 0
-  }
+  powers:[plant(false), bubble, plant(true)],
+  labels:{'charge.bubble':'Взрывной пузырь'},
+  restore:(S,c) => S.pos.fx.some(f => f.owner === c && f.kind === 'mine' && f.dust)
 }

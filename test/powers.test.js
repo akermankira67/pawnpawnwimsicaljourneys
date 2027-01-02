@@ -140,9 +140,9 @@ test('таймеры: умения закрыты на третьем ходу �
 })
 
 test('таймеры: после (5) на ходу 4 умение закрыто на 8-м и готово на 9-м, весь набор закрыт на 5-м', () => {
-  // «Подрыв» (5) своей пешки a3 на ходу 4; «Мина» (4) не тратилась.
+  // Пузырь сразу взрывается на краю поля.
   let S = rounds(timed('charge'), 1, 3)
-  S = go(S, use(1, 'p', 'a3'))
+  S = go(S, use(1, 'b3', 'a4'))
   assert.deepEqual([S.led.ready.w[1], S.led.lock.w], [9, 5])
   S = go(S, B[3])
   assert.deepEqual(ready(S), [false, false, false])
@@ -153,10 +153,10 @@ test('таймеры: после (5) на ходу 4 умение закрыто
   S = go(S, W[5], B[5], W[6], B[6])
   assert.equal(ready(S)[1], false)
   assert.equal(P.status(S, 'w')[1].wait, 1)
-  no(S, use(1, 'p', 'b3'), 'восьмой ход')
+  no(S, use(1,'c3','d4'), 'восьмой ход')
   S = go(S, W[7], B[7])
   assert.equal(ready(S)[1], true)
-  see(go(S, use(1, 'p', 'b3')), { b3: null })
+  go(S,use(1,'c3','d4'))
 })
 
 test('таймеры: счёт идёт отдельно для каждой стороны', () => {
@@ -291,7 +291,7 @@ test('Мина: взявшая фигура исчезает вместе с п�
   assert.equal(fx(r.S, 'mine').length, 0)
   assert.equal(r.S.pos.turn, 'w')
 })
-test('Мина: любая своя фигура, кроме короля; новая заменяет прежнюю; не под шахом', () => {
+test('Мина: любая своя фигура, кроме короля; замена запрещена; не под шахом', () => {
   const S = game(MINE, 'charge')
   no(S, use(0, 'f6', 'a2a3'), 'чужая фигура')
   no(S, use(0, 'e1', 'a2a3'), 'король')
@@ -299,17 +299,16 @@ test('Мина: любая своя фигура, кроме короля; но�
   const N = go(game('4k3/8/5n2/8/4B3/8/P7/4K3 w - - 0 1', 'charge'), use(0, 'e4', 'a2a3'))
   assert.deepEqual(fx(N, 'mine').map(f => f.pid), [idAt(N, 'e4')], 'мина на слоне')
   see(go(N, 'f6e4'), { e4: null, f6: null })
-  const T = go(S, use(0, 'e4', 'a2a3'), 'e8e7', use(0, 'a3', 'e1e2'))
-  assert.deepEqual(fx(T, 'mine').map(f => f.pid), [idAt(T, 'a3')], 'новая мина заменяет прежнюю')
-  see(go(T, 'f6e4'), { e4: 'n' })
+  const T = go(S,use(0,'e4','a2a3'),'e8e7')
+  no(T,use(0,'a3','e1e2'),'до взрыва нельзя заменить мину')
   no(game('4r2k/8/8/8/8/8/P7/4K3 w - - 0 1', 'charge'), use(0, 'a2', 'e1d1'), 'мина не ставится под шахом')
 })
-test('Мина: действует ровно три хода соперника', () => {
+test('Мина не истекает после трёх ходов',()=>{
   const S = go(game(MINE, 'charge'), use(0, 'e4', 'a2a3'), 'e8d8', 'e1d1', 'd8e8', 'd1c1')
   see(go(S, 'f6e4'), { e4: null, f6: null })
   const T = go(S, 'e8d8', 'c1b1')
-  assert.equal(fx(T, 'mine').length, 0)
-  see(go(T, 'f6e4'), { e4: 'n' })
+  assert.equal(fx(T,'mine').length,1)
+  see(go(T,'f6e4'),{e4:null})
 })
 test('Мина и король: заряд гаснет, король берёт', () => {
   const S = go(game('8/8/8/8/4Pk2/8/P7/K7 w - - 0 1', 'charge'), use(0, 'e4', 'a2a3'), 'f4e4')
@@ -320,11 +319,15 @@ test('Мина при взятии на проходе', () => {
   const S = go(game('4k3/8/8/8/3p4/8/P3P3/4K3 w - - 0 1', 'charge'), use(0, 'e2', 'e2e4'), 'd4e3')
   see(S, { e4: null, e3: null, d4: null, a2: 'P' })
 })
-test('Мина гаснет, если взрыв открыл бы линию своему королю', () => {
+test('При вскрытом взрывом шахе сходивший отвечает сразу', () => {
   const S = go(game('4k3/8/5n2/8/4P3/8/P7/K3R3 w - - 0 1', 'charge'), use(0, 'e4', 'a2a3'))
   assert.ok(can(S, 'f6e4'), 'подсветка не выдаёт мину')
   const T = go(S, 'f6e4')
-  see(T, { e4: 'n', e1: 'R' })
+  see(T, { e4: null, e1: 'R' })
+  assert.equal(T.pos.turn, 'b')
+  assert.ok(P.inCheck(T.pos, 'b'))
+  assert.ok(P.status(T,'b').every(x=>!x.ready))
+  assert.equal(go(T, 'e8d8').pos.turn, 'w')
   assert.equal(fx(T, 'mine').length, 0)
 })
 test('Мина: взрыв может открыть шах королю владельца', () => {
@@ -348,7 +351,7 @@ test('скрытая мина: без ответа владельца взяти
   assert.equal(fx(S, 'mine')[0].pid, null)
   assert.deepEqual(P.apply(S, move('f6e4')), { need: true })
   assert.deepEqual(copy(S), before)
-  go(S, 'f6g4')
+  go(S,{m:'f6g4',x:0})
   see(go(S, { m: 'f6e4', x: 0 }), { e4: 'n' })
   see(go(S, { m: 'f6e4', x: 1, v: { id, s } }), { e4: null, f6: null })
   no(S, { m: 'f6e4', x: 1, v: { id, s: 'другая' } }, 'неверный секрет')
@@ -378,7 +381,7 @@ test('Мина срабатывает и при взятии способнос�
   // Чёрный «Туннель» берёт заминированную пешку d3 сквозь d4: ладья гибнет вместе с ней.
   const S = go(game('4k3/8/8/3r4/3p4/3P4/P7/4K3 w - - 0 1', 'charge', 'gates'), use(0, 'd3', 'a2a3'))
   const r = full(S, use(0, 'd5', 'd3'))
-  see(r.S, { d3: null, d5: null, d4: 'p' })
+  see(r.S,{d3:null,d5:null,d4:null})
   assert.equal(r.rec.act.x, 1)
   const rook = Object.values(r.S.pos.pc).find(p => p.t === 'r')
   assert.deepEqual([rook.fate, rook.lost.cause], ['captured', 'power'])
@@ -391,42 +394,12 @@ test('Мина: пешка, превращавшаяся взятием, пог�
   assert.deepEqual([pawn.t, pawn.lost.t, pawn.fate], ['p', 'p', 'captured'])
   assert.equal(P.lossOf(S.pos, 'b'), 1)
 })
-test('Откат: возвращает начало прошлого хода и требует другой ход', () => {
-  const S = go(game(START, 'charge'), 'e2e4', 'e7e5')
-  const T = go(S, use(2, 'd2d4'))
-  see(T, { e2: 'P', e4: null, d4: 'P', e7: 'p', e5: null })
-  assert.equal(T.pos.turn, 'b')
-  assert.deepEqual(T.led.played, { w: 2, b: 1 })
-  no(S, use(2, 'e2e4'), 'тот же ход')
-  no(S, use(2, 'e4e5'), 'ход из текущей позиции')
-  no(game(START, 'charge'), use(2, 'd2d4'), 'прошлого хода нет')
-})
-test('Откат не возвращает перезарядку звезды', () => {
-  const S = go(game(START, 'charge'), 'e2e4', 'e7e5', use(2, 'd2d4'), 'd7d5')
-  assert.equal(S.led.ready.w[2], 2 + P.STAR_CD, 'применён на 2-м ходу')
-})
-test('Откат не пересекает другую звёздное умение', () => {
-  no(go(game(START, 'charge', 'pause'), 'e2e4', use(2, 'a7a6')), use(2, 'd2d4'), 'звезда соперника')
-  no(go(game(START, 'charge', 'charge'), 'e2e4', 'e7e5', use(2, 'd2d4')), use(2, 'd7d5'), 'чужой откат')
-})
-test('Откат не возмещает сопернику ожидание', () => {
-  // Чёрные на 7-м ходу тратят «Двойной темп» (6), белые на 8-м откатывают свой 7-й ход вместе с ответом.
-  let S = rounds(timed('charge', 'pause', ARMY('w')), 1, 6)
-  S = go(S, W[6], use(1, 'g7g6', 'h7h6'))
-  assert.deepEqual([S.led.ready.b[1], S.led.lock.b], [13, 8])
-  S = go(S, use(2, 'h2h3'))
-  see(S, { h3: 'P', g2: 'P', g7: 'p', h7: 'p', g6: null })
-  assert.deepEqual(S.led.played, { w: 8, b: 7 })
-  assert.deepEqual(ready(S, 'b'), [false, false, false], 'набор чёрных всё ещё закрыт на ход')
-  S = go(S, 'g7g6', 'a3a4')
-  assert.equal(ready(S, 'b')[0], true)
-  assert.equal(ready(S, 'b')[1], false)
-  assert.equal(P.status(S, 'b')[1].wait, 4)
-})
-test('Откат не возрождает погасшую мину', () => {
-  const S = go(game('8/8/8/8/4Pk2/8/P7/K7 w - - 0 1', 'charge'), use(0, 'e4', 'a2a3'), 'f4f3', 'a3a4', 'f3e4', use(2, 'a1b1'))
-  see(S, { f3: 'k', e4: 'P', a3: 'P', b1: 'K' })
-  assert.equal(fx(S, 'mine').length, 0)
+test('Bites the Dust отменяет всю последовательность после установки',()=>{
+  const S=game(START,'charge','pause')
+  const T=go(S,use(2,'e2','e2e4'),'d7d5','b1c3',use(2,'d5e4','e4e3'))
+  assert.deepEqual(T.pos,S.pos)
+  assert.equal(T.line.length,0)
+  assert.deepEqual(T.led,S.led)
 })
 
 // ---------- Вето ----------

@@ -23,12 +23,17 @@ export function stopsBetween(m, from, to) {
     add({ ...pos, at })
   }
 
+  if (m.moves[i].bombs?.rewind) {
+    for (let j = before.line.length - 1; j >= after.line.length; j--) add(before.line[j].pos)
+    if (stops.length && same(stops.at(-1), after.pos)) stops.pop()
+    return from < to ? stops : stops.reverse()
+  }
   if (act.t) add(P.giftPos(before, act.t))
   if (act.p !== undefined) {
     // При первом применении в сети набор известен только после хода.
     const set = after.sets[c]
     const S = before.sets[c] ? before : { ...before, sets: { ...before.sets, [c]: set } }
-    if (set === 'charge' && act.p === 2) {
+    if (set === 'charge' && act.p === 2 && act.k.length === 1) {
       for (let j = S.line.length - 1; j >= after.line.length - 1 && j >= 0; j--) add(S.line[j].pos)
     } else {
       // Те же позиции, что при выборе шагов. Выбор цели без движения кадр не добавляет.

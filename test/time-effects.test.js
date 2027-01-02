@@ -82,13 +82,14 @@ test('проверка записи принимает только извест
 })
 
 
-test('Made in Heaven: последний шаг перед взрывом мины виден, обе фигуры убирает сама сцена взрыва', () => {
+test('Made in Heaven: последний шаг перед взрывом мины виден, взятие предшествует взрыву', () => {
   const m = createMatch(null, { sets: { w: 'speed', b: 'charge' }, unlock: true })
   for (const act of ['e2e4', 'd7d5', 'a2a3', { p: 0, k: [35, 'a7a6'] }, { p: 0, k: ['b1c3','e4d5'] }]) assert.ok(play(m, act, 0)?.san)
   const [speed, boom] = plan({ before: m.states.at(-2), after: m.states.at(-1), rec: m.moves.at(-1), viewer: 'b' })
-  assert.equal(boom.id, 'boom')
-  assert.equal(speed.speedBurst.id, boom.by.id)
-  assert.equal(speed.speedBurst.to, 35)
-  assert.deepEqual(speed.steps.at(-1).gone, [])
-  assert.equal(speed.steps.at(-1).moved[0].to, 35)
+  assert.equal(boom.id, 'chargeAfter')
+  const last = speed.steps.at(-1)
+  assert.equal(last.moved[0].to, 35)
+  assert.deepEqual(last.gone.map(m => m.id), [m.states.at(-2).pos.at[35]])
+  assert.equal(boom.frames[0].find(m => m.sq === 35).id, last.moved[0].id)
+  assert.deepEqual(boom.blasts[0].dead, [{ id: last.moved[0].id, sq: 35 }])
 })

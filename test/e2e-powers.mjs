@@ -135,18 +135,18 @@ async function net() {
   n = 0; await count(a, 0); await count(b, 0)
   await go('e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
   // звезда закрыта, пока потери меньше 13 очков
-  assert.match(await power(a, 'Откат').innerText(), /0 из 13/)
-  assert.equal(await power(a, 'Откат').getAttribute('aria-disabled'), 'true')
-  await power(a, 'Мина').click()
-  await a.getByText('Выберите свою пешку').waitFor()
+  assert.match(await power(a, 'Bites the Dust').innerText(), /0 из 13/)
+  assert.equal(await power(a, 'Bites the Dust').getAttribute('aria-disabled'), 'true')
+  await power(a, 'Первая бомба').click()
+  await a.getByText('Выберите свою фигуру или пустое поле').waitFor()
   await shot(a, 'target')
   await click(a, 'd2')
-  await a.keyboard.press('Escape'); await a.getByText('Выберите свою пешку').waitFor()
+  await a.keyboard.press('Escape'); await a.getByText('Выберите свою фигуру или пустое поле').waitFor()
   await btn(a, 'Отмена').click()
   await count(a, n); await count(b, n)
-  assert.equal(await power(a, 'Мина').getAttribute('data-state'), 'ready')
+  assert.equal(await power(a, 'Первая бомба').getAttribute('data-state'), 'ready')
   assert.equal(await a.locator('.fx-badge').count(), 0)
-  await power(a, 'Мина').click(); await click(a, 'd2'); await move(a, 'd2d4')
+  await power(a, 'Первая бомба').click(); await click(a, 'd2'); await move(a, 'd2d4')
   await btn(a, 'Шаг назад').click(); await move(a, 'd2d4')
   const mined = await layout(a), start = mined.replace('pc-w@d4', 'pc-w@d2').split(' ').sort().join(' ')
   // Пока у соперника идёт сцена, собираем всё, что появляется на его доске.
@@ -167,14 +167,14 @@ async function net() {
   // соперник знает о мине, но не видит, где она
   assert.equal(await b.locator('[data-kind=mine]').count(), 0)
   assert.match(await b.locator('.moves').innerText(), /Мина\sпоставлена\s·\sd4/)
-  assert.match(await b.locator('.ef').innerText(), /Мина соперника · клетка скрыта · ещё 3/)
+  assert.match(await b.locator('.ef').innerText(), /Мина соперника · клетка скрыта/)
   assert.doesNotMatch(await b.locator('.power').innerText(), /взорвётся/)
   assert.equal((await saved(b, 'session')).snap.moves.at(-1).k[0], null)
-  assert.equal(await power(a, 'Мина').getAttribute('data-state'), 'wait')
+  assert.equal(await power(a, 'Первая бомба').getAttribute('data-state'), 'wait')
   assert.ok(await btn(a, 'Вернуть ход').isDisabled())
   assert.equal(await btn(a, 'Вернуть ход').getAttribute('title'), 'В последних ходах было умение')
   await shot(a, 'game')
-  await power(a, 'Откат').hover()
+  await power(a, 'Bites the Dust').hover()
   await a.waitForTimeout(500)
   const over = await a.evaluate(() => {
     const t = document.querySelectorAll('.pw-tip')[2], r = t.getBoundingClientRect(), hit = e => { const q = e.getBoundingClientRect(); return q.top < r.bottom && q.bottom > r.top }
@@ -185,14 +185,14 @@ async function net() {
   await a.mouse.move(5, 5)
   await move(b, 'e5d4'); await both()
   // клик посреди сцены сразу показывает итог
-  const blown = start.split(' ').filter(x => !['pc-w@d2', 'pc-b@e5'].includes(x)).join(' ')
+  const blown = start.split(' ').filter(x => !['pc-w@d2', 'pc-b@e5', 'pc-w@e4'].includes(x)).join(' ')
   await a.waitForTimeout(150)
   await a.mouse.click(5, 5)
   assert.equal(await layout(a), blown)
   await until(b, blown)
   for (const p of [a, b]) {
-    await p.waitForFunction(() => document.querySelectorAll('.layer .piece').length === 30)
-    await p.locator('.events', { hasText: 'Мина взорвалась' }).waitFor()
+    await p.waitForFunction(() => document.querySelectorAll('.layer .piece').length === 29)
+    await p.locator('.events', { hasText: 'Взрыв: d4' }).waitFor()
   }
   assert.ok(await btn(b, 'Вернуть ход').isDisabled())
   // незавершённый выбор переживает перезагрузку
@@ -239,7 +239,7 @@ async function local() {
   await play(p, 'e2e4 e7e5')
   await btn(p, 'Вернуть ход').click(); await p.getByText('Ход чёрных').first().waitFor(); await ready(p); await count(p, 1)
   await play(p, 'e7e5 g1f3 b8c6 a2a3 a7a6')
-  await power(p, 'Мина').click(); await click(p, 'd2')
+  await power(p, 'Первая бомба').click(); await click(p, 'd2')
   await p.reload()
   await btn(p, 'Продолжить').click()
   assert.equal(await p.locator('[data-kind=mine], .dr').count(), 0)
@@ -270,7 +270,7 @@ async function local() {
   assert.equal(await p.evaluate(() => document.activeElement.textContent), 'Наборы')
   assert.equal(await scenes(p), 0)
   assert.match(await p.locator('.sb-box').allInnerTexts().then(t => t.join(' | ')), /King Crimson/, 'после раскрытия метка чёрных осталась скрытой')
-  assert.equal(await pieces(p), 30)
+  assert.equal(await pieces(p), 29)
   // Шаги в обе стороны показывают сцену, длинные переходы — эффект перемотки.
   const end = await layout(p)
   await btn(p, 'Ход назад').click(); await p.waitForFunction(() => !document.querySelector('.vfx')); assert.equal(await pieces(p), 32)
@@ -664,7 +664,7 @@ async function drop() {
   let n = 0
   const both = async () => { n++; await count(a, n); await count(b, n) }
   for (const [p, uci] of [[a, 'e2e4'], [b, 'e7e5'], [a, 'g1f3'], [b, 'b8c6'], [a, 'a2a3'], [b, 'a7a6']]) { await move(p, uci); await both() }
-  await power(a, 'Мина').click(); await click(a, 'd2'); await move(a, 'd2d4')
+  await power(a, 'Первая бомба').click(); await click(a, 'd2'); await move(a, 'd2d4')
   await btn(a, 'Подтвердить').click(); await both()
   await b.locator('.vfx').first().waitFor({ timeout: 4000 })
   await a.reload()
@@ -690,7 +690,7 @@ async function drop() {
   await ready(b); await choose(b, 'pause', 'The World')
   await ready(b)
   await play(b, 'e2e4 e7e5 g1f3 b8c6 a2a3 a7a6')
-  await power(b, 'Мина').click(); await click(b, 'd2'); await move(b, 'd2d4'); await btn(b, 'Подтвердить').click()
+  await power(b, 'Первая бомба').click(); await click(b, 'd2'); await move(b, 'd2d4'); await btn(b, 'Подтвердить').click()
   await b.locator('.curtain').waitFor({ timeout: 15000 }); await ready(b, false)
   await b.locator('.vfx').first().waitFor({ timeout: 4000 })
   await b.waitForFunction(() => !document.querySelector('.vfx'), null, { timeout: 8000 })

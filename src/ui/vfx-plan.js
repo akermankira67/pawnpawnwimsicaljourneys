@@ -149,7 +149,7 @@ function power(S, after, act, c, viewer) {
   const head = { id, c, own, delta }
   if (id === 'foresight0' && typeof k[0] === 'string') head.predicted = true
   // Чужая мина: ни клетки, ни метки — только сам ход.
-  if (id === 'charge0' && !own) return { scene: head, move, hit }
+  if ((id === 'charge0' || id === 'charge2') && !own) return { scene: head, move, hit }
   if (id === 'foresight0' && !own && typeof k[0] !== 'string') return { scene: { ...head, squares: CENTER }, move, hit }
   const fresh = after.pos.fx.filter(f => f.kind !== 'mine' && !S.pos.fx.some(o => o.eid === f.eid))
   const squares = !own && fresh.some(f => f.concealed) ? CENTER : [...new Set([
@@ -302,6 +302,27 @@ function afterOf(B, A, m) {
 export function plan({ before: S, after, rec, viewer, historyStops }) {
   const act = rec?.act, c = rec?.c
   if (!S?.pos || !after?.pos || !act || !c) return []
+  if (rec.bombs) {
+    // Публичный снимок между ходом и взрывом. Никаких скрытых выборов в нём нет.
+    const {at,types,trail,blasts,rewind} = rec.bombs
+    const pc = {...S.pos.pc,...after.pos.pc}
+    at.forEach((id,i)=>{ if (id) pc[id] = {...pc[id],t:types[i],fate:null} })
+    const pos = {...after.pos,at,pc}
+    const middle = {...after,pos}
+    const prior = plan({before:S,after:middle,rec:{act:{...act,x:undefined},c},viewer})
+    const frames = [menOf(middle)]
+    if (rewind) {
+      frames.push(menOf(S))
+      const past = S.line.slice(after.line.length).reverse()
+      for (let i=0; i<past.length; i+=Math.max(1,Math.ceil(past.length/20))) frames.push(menOf({pos:past[i].pos}))
+      frames.push(menOf(after))
+    }
+    const move = !prior.length && act.m ? new Sim(S.pos).move(act.m) : null
+    prior.push({id:'chargeAfter',c,move,trail,rewind,frames,blasts:blasts.map(b=>({...b,
+      cells: Array.from({length:64},(_,i)=>i).filter(s=>Math.abs((s&7)-(b.sq&7))<=1 && Math.abs((s>>3)-(b.sq>>3))<=1)
+    }))})
+    return prior
+  }
   const list = [], rival = other(viewer)
   // Первое применение раскрыло набор соперника: блик на его карточке идёт перед всем остальным.
   const scenes = story({ S, after, viewer, act, c, list })
@@ -338,7 +359,7 @@ function story({ S, after, viewer, act, c, list }) {
     if (typeof act.m === 'string') move = new Sim({ ...S.pos, at, pc }).move(act.m)
   } else if (act.p !== undefined) {
     const id = (after.sets[c] ?? S.sets[c]) + act.p
-    if (id === 'charge2') {
+    if (id === 'charge2' && act.k.length === 1) {
       const i = after.line.length - 1, stops = [S.pos, ...S.line.slice(i).map(x => x.pos).reverse()]
       list.push({ id, c, undo: stops.slice(1).map((pos, j) => diff(stops[j], pos)) })
       move = new Sim(S.line[i].pos).move(act.k[0])
@@ -467,7 +488,8 @@ export function timeline(list, mode = 'loud') {
     let t = 0, end = 0
     const items = list.map((p, i) => {
       const gaps = all[i]
-      const base = p.id === 'zero2' && p.delta
+      const base = p.id === 'chargeAfter' ? (p.move ? 240 : 0) + (p.rewind ? 3050 : p.blasts.length ? 2190 : 640)
+        : p.id === 'zero2' && p.delta
         ? Math.ceil(D.introStar + (vetoTiming(p).end + (p.move ? 470 : 180)) * D.k)
         : (D[p.id] ?? 0) + (p.id === 'effectEnd' && p.move ? 150 * D.k : 0)
       const cut = p.id === 'zero2' ? vetoCut : 0
@@ -494,6 +516,7 @@ export function timeline(list, mode = 'loud') {
     vetoCut = Math.min(out.total - MAX_SCENE, Math.max(0, veto.d - D.introStar - 400))
     out = lay()
   }
+  if (list.some(p => p.id === 'chargeAfter')) out.total = Math.min(out.total,MAX_SCENE)
   return out
 }
 

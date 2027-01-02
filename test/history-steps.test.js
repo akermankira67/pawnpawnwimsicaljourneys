@@ -49,7 +49,7 @@ test('обычный ход и прыжок через очередь не пр�
   assert.deepEqual(stopsBetween(m, 2, 0), [])
 })
 
-test('откат возвращает обе позиции перед новым ходом', () => {
-  const m = match('charge', 'a2a4', 'b7b6', { p: 2, k: ['d2d4'] })
-  assert.deepEqual(stopsBetween(m, 2, 3).map(p => p.at), [m.states[1].pos.at, m.states[0].pos.at])
+test('Bites the Dust возвращает промежуточные позиции', () => {
+  const m = match('charge',{p:2,k:[12,'e2e4']},'d7d5','a2a3','d5e4')
+  assert.deepEqual(stopsBetween(m,3,4).map(p=>p.at),[m.states[2].pos.at,m.states[1].pos.at])
 })

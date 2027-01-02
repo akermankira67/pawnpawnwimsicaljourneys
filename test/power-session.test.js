@@ -675,3 +675,21 @@ test('Made in Heaven: получение жетонов с немедленны�
   assert.equal(at(w.guest, 'f3'), 'N')
   assert.equal(w.host.match.moves.at(-1).act.k[0], 'gain+')
 })
+
+test('Тайная клетка: вход соперника и вход владельца, обе программы и повторное подключение',()=>{
+  for (const own of [false,true]) {
+    const w=table({sets:['charge','shift'],scenes:'pause',sceneTime:vfxSceneTime})
+    w.play(...WHITE_MINE.slice(0,6),{p:0,k:[own?21:27,'b1c3']})
+    const foe=w.side('b')
+    assert.equal(M.current(foe.match).pos.fx[0].pid,null)
+    w.link(false); w.link(true); w.same()
+    w.play('d5d4')
+    if (own) w.play('g1f3')
+    else assert.equal(at(foe,'d4'),null)
+    if(own) {
+      assert.equal(at(foe,'f3'),null)
+      assert.ok(foe.match.moves.at(-1).act.y)
+    }
+    w.link(false);w.link(true);w.same()
+  }
+})

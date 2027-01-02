@@ -9,7 +9,7 @@ import { other } from '../core/chess.js'
 import { sha256 } from '../core/sha256.js'
 import { SET_KEYS } from '../core/sets.js'
 
-export const PROTOCOL = 9
+export const PROTOCOL = 10
 export const ABANDON_MS = 60_000
 const FLAG_GRACE_MS = 5_000
 const cleanName = s => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 20) : '') || 'Соперник'
@@ -443,6 +443,7 @@ export class Session {
     if (act.h && act.s) this.secrets[act.h] = { sq: act.k[0], s: act.s, c: this.color }
     this.offers = { mine: null, theirs: null }
     if (done.need) {
+      if (done.y) act = { ...act, y:done.y }
       // Часы останавливаются сейчас: ожидание ответа не должно тратить наше время.
       M.pause(m, this.now())
       const clock = m.clocks ? m.clocks[this.color] + M.bonus(m) : null
@@ -456,7 +457,7 @@ export class Session {
     return true
   }
   hideTarget(act) {
-    const id = M.current(this.match).pos.at[act.k[0]]
+    const id = M.current(this.match).pos.at[act.k[0]] || (M.isMine(this.match,act) && act.p === 0 ? 'q'+act.k[0] : null)
     if (!id) return null
     const s = newSalt()
     return { ...act, s, h: commit(s, id) }

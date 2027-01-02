@@ -18,7 +18,7 @@ export const tintOf = p => TINT[setOf(p)]
 
 // Клетка, вокруг которой строится сцена. У чужой мины клетки нет: её сцена на доске ничего не рисует.
 export function focusOf(S, p) {
-  if (p.id === 'charge0' && !p.own) return null
+  if ((p.id === 'charge0' || p.id === 'charge2') && !p.own) return null
   if (p.squares?.length) { const c = p.squares.map(s => S.c(s)); return [c.reduce((a, q) => a + q[0], 0) / c.length, c.reduce((a, q) => a + q[1], 0) / c.length] }
   const s = p.steps?.at(-1)?.to ?? p.to ?? p.sq ?? p.at ?? p.cells?.[0] ?? p.pair?.[0]?.sq ?? p.pair?.[0] ?? p.moves?.[0]?.to ?? p.donor?.sq ?? p.move?.exit ?? p.move?.to ?? p.moveB?.to
   return s === undefined || s === null ? [400, 400] : S.c(s)

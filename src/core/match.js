@@ -31,7 +31,7 @@ export const turnOf = m => (m.power ? P.toAct(current(m)) : current(m).turn)
 const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?@?$/
 const HASH = /^[0-9a-f]{64}$/
 const SALT = /^[\w-]{1,64}$/
-const FIELDS = ['m', 'p', 'k', 't', 'r', 'c', 'b', 'h', 's', 'x', 'v', 'reveal']
+const FIELDS = ['m', 'p', 'k', 't', 'r', 'c', 'b', 'h', 's', 'x', 'v', 'y', 'reveal']
 const isMove = x => typeof x === 'string' && MOVE.test(x)
 const isId = x => (Number.isInteger(x) && x > 0 && x < 1000) || (typeof x === 'string' && /^[A-Za-z0-9]{1,8}$/.test(x))
 const isPick = x => (Number.isInteger(x) && x >= 0 && x < 64) || isMove(x) || (typeof x === 'string' && /^[a-z0-9]{1,8}$/.test(x))
@@ -50,7 +50,7 @@ export function cleanAct(act) {
   if (['m', 'r', 'b'].some(f => has(f) && !isMove(act[f]))) return null
   if (has('t') && (!has('m') || !Array.isArray(act.t) || act.t.length < 1 || act.t.length > 2 || !act.t.every(isId))) return null
   if (['c', 'x'].some(f => has(f) && act[f] !== 0 && act[f] !== 1)) return null
-  if (has('p') !== has('k') || (has('h') && (act.p !== 0 || typeof act.h !== 'string' || !HASH.test(act.h)))) return null
+  if (has('p') !== has('k') || (has('h') && (![0,2].includes(act.p) || typeof act.h !== 'string' || !HASH.test(act.h)))) return null
   if (has('s') && (!has('p') || typeof act.s !== 'string' || !SALT.test(act.s))) return null
   if (has('reveal') && (!has('p') || !isReveal(act.reveal))) return null
   const out = {}
@@ -66,6 +66,11 @@ export function cleanAct(act) {
     }
     out.k = [...k]
     if (has('reveal')) out.reveal = { set: act.reveal.set, s: act.reveal.s }
+  }
+  if (has('y')) {
+    const v = act.y
+    if (!plain(v) || Object.keys(v).length !== 2 || !isId(v.id) || typeof v.s !== 'string' || !SALT.test(v.s)) return null
+    out.y = { id:v.id, s:v.s }
   }
   if (has('v')) {
     const v = act.v
@@ -87,7 +92,7 @@ export const actKey = x => {
   const a = publicAct(x.act)
   return JSON.stringify([a.m, a.p, a.k, a.t, a.r, a.c, a.b, a.h])
 }
-export const isMine = (m, act) => !!m.power && act?.p === 0 && (m.power.sets[turnOf(m)] ?? act.reveal?.set) === 'charge'
+export const isMine = (m, act) => !!m.power && [0,2].includes(act?.p) && (m.power.sets[turnOf(m)] ?? act.reveal?.set) === 'charge'
 
 export const isPrediction = (m, act) => !!m.power && act?.p === 0 && (m.power.sets[turnOf(m)] ?? act.reveal?.set) === 'foresight'
 export const isSecret = (m, act) => isMine(m, act) || (isPrediction(m, act) && typeof act.k[0] !== 'string')
@@ -114,7 +119,7 @@ export function pause(m, now) {
 // Сколько мс ещё идёт сцена последнего хода: до её конца часы стоят и ходить нельзя.
 export const sceneLeft = (m, now) => (m.turnStart === null ? m.held : Math.max(0, m.turnStart - now))
 function startTurn(m, now, grace = 0) { m.turnStart = now + grace; m.held = 0 }
-export const bonus = m => (m.tc && m.moves.length >= 2 ? m.tc.inc * 1000 : 0)
+export const bonus = m => (m.tc && m.moves.length >= 2 && !current(m).pos?.blastCheck ? m.tc.inc * 1000 : 0)
 export const resume = (m, now) => { if (m.turnStart === null) startTurn(m, now, m.held) }
 
 // То, что о ходе знают обе программы: без клетки мины, нераскрытых наборов и мата, который видит только проигравший.
@@ -211,7 +216,7 @@ function settleTime(m) {
 function playPower(m, input, now, reported, grace, expect) {
   const act = cleanAct(input), state = current(m)
   const done = act && P.apply(state, act)
-  if (!done || done.need) return done ? { need: true } : null
+  if (!done || done.need) return done ? { need: true, ...(done.y && {y:done.y}) } : null
   const { S, rec } = done, color = turnOf(m)
   // Ответ «мины не было» сохраняем всегда: сопернику он нужен, чтобы переиграть партию.
   const full = act.x === 0 && rec.act.x === undefined ? { ...rec.act, x: 0 } : rec.act
