@@ -440,14 +440,15 @@ test('Вето: ход соперника отменён вместе со вз�
   assert.equal(Object.values(r.S.pos.pc).some(p => p.fate && p.lost.ply >= 0), false, 'взятая пешка вернулась')
   assert.equal(r.S.led.ready.w[2], 8 + P.STAR_CD)
 })
-test('Вето отменяет обычную способность соперника без возврата расхода, звезду — нет', () => {
+test('Вето отменяет обычную и звёздную способности без возврата расхода', () => {
   const M = go(game(START, 'zero', 'pause'), 'e2e4', use(0, 'd7', 'd6', 'd6d5'))
   const V = go(M, use(2, 'e1', 'd2d4'))
   see(V, { d7: 'p', d6: null, d5: null, d4: 'P', e4: 'P' })
   assert.deepEqual([V.led.ready.b, V.led.lock.b], [M.led.ready.b, M.led.lock.b], 'таймер и блокировка чёрных остаются')
   const T = go(game(START, 'zero', 'pause'), 'e2e4', use(2, 'd7d5', 'd5d4'))
-  assert.equal(P.next(T, 2, []), null)
-  no(T, use(2, 'e1', 'd2d4'), 'звезду отменить нельзя')
+  const U = go(T, use(2, 'e1', 'd2d4'))
+  see(U, { d7: 'p', d5: null, d4: 'P', e4: 'P' })
+  assert.deepEqual([U.led.ready.b, U.led.lock.b], [T.led.ready.b, T.led.lock.b])
 })
 
 // ---------- Сдвиг ----------

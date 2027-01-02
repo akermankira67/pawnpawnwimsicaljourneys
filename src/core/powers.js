@@ -406,7 +406,14 @@ function turn(S, raw, act = {}) {
   // должны совпадать, даже когда набор ещё не раскрыт.
   const travel = uniq([...(pos.travel ?? []), ...base.at.filter((id, i) =>
     id && base.pc[id].c === c && end.at[i] !== id && end.at.includes(id))])
-  const line = [...(raw.line ?? S.line), { c, pos: base, travel, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
+  // Для Вето сохраняем исходный снимок и только открытые шаги серий, без закрытых выборов.
+  const rewind = {}
+  if (raw.base && raw.base !== S.pos) rewind.beforeRewrite = S.pos
+  if (power >= 0 && ['pause', 'speed'].includes(S.sets[c])) {
+    const steps = (act.k ?? []).filter(x => typeof x === 'string' && /^[a-h][1-8][a-h][1-8]/.test(x))
+    if (steps.length > 1) rewind.series = steps
+  }
+  const line = [...(raw.line ?? S.line), { c, pos: base, travel, ...rewind, ordinary: !!raw.plain && !S.side && !info.x, star: !!(raw.star || (power === 2 && !raw.free) || S.side), mv: raw.mv ?? null, key: raw.key ?? S.key, power: power >= 0 && !raw.free ? power : null }]
   return {
     S: { ...S, pos: end, led, line, gift: null, fork: null, shown: power < 0 ? S.shown : { ...S.shown, [c]: true } },
     info, events, boom, span: raw.span ?? [m?.from ?? null, m ? dest(m) : null],

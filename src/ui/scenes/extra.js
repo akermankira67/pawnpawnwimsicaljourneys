@@ -1,3 +1,4 @@
+import { veto, vetoSounds } from './veto.js'
 import { signature } from './signatures.js'
 import { name } from '../../core/chess.js'
 // Общая сцена умения для всех наборов: печать набора, следы сдвигов, возвращения и снятия, узор на затронутых клетках,
@@ -24,6 +25,7 @@ const textures = {
 }
 export const sounds = {
   ...deathSounds,
+  ...vetoSounds,
   castSweep(out, at, { set, slot }, { hiss }) {
     const [f0, f1, q, len] = textures[set]
     for (let j = 0; j <= slot; j++) {
@@ -120,6 +122,7 @@ for (const [key,set] of Object.entries(SETS)) set.powers.forEach((spec,i)=>{
   scenes[id]=(S,p,t)=>{
     const {T}=S, color=TINT[key], pts=p.squares??[]
     const end=t+(i===2?520:340)
+    if (id === 'zero2') return veto(S,p,t)
     castSound(T,key,i,t,end)
     // Чужая мина: на доске только сам ход.
     if (p.id==='charge0' && !p.own) return p.move ? S.move(p.move,end,150) : end

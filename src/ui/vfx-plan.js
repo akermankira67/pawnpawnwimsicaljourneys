@@ -4,6 +4,7 @@ import { giftOptions, inCheck } from '../core/powers.js'
 import { fileOf, rankOf, sq, parseSq, other } from '../core/chess.js'
 import { offset, wall } from '../core/kit.js'
 import { SETS } from '../core/sets.js'
+import { vetoTiming } from './scenes/veto.js'
 import { DURS } from './scenes/index.js'
 
 const make = (c, t) => (c === 'w' ? t.toUpperCase() : t)
@@ -111,15 +112,36 @@ function unplay(B, A, str, c) {
 
 // Сцена самого умения — общая для всех наборов: кто сдвинулся, вернулся, исчез, какие клетки затронуты.
 // Обычный ход после умения (последний выбор — строка хода) возвращается отдельно: его покажет та же сцена.
+function vetoPaths(S, delta, restored) {
+  const last = S.line.at(-1), paths = new Map()
+  if (last?.series) {
+    const sim = new Sim(last.pos)
+    const moves = last.series.map(str => sim.move(str)).reverse()
+    for (const [order,m] of moves.entries()) {
+      if (!m || !S.pos.at.includes(m.id) || !restored.at.includes(m.id)) continue
+      if (!paths.has(m.id)) paths.set(m.id, [])
+      paths.get(m.id).push({ order, id:m.id, ch:m.promo ?? m.ch, as:m.ch, from:m.exit ?? m.to, to:m.from })
+    }
+    for (const [id,path] of paths) {
+      if (path[0].from !== S.pos.at.indexOf(id) || path.at(-1).to !== restored.at.indexOf(id)) paths.delete(id)
+    }
+  }
+  for (const m of delta.moved) if (!paths.has(m.id)) paths.set(m.id,[m])
+  return [...paths.values()]
+}
+
 function power(S, after, act, c, viewer) {
   const key = after.sets[c] ?? S.sets[c], k = act.k, id = key + act.p, own = viewer === c
   // Серии ходов (несколько строк-ходов в выборах) показываем целиком по разнице: обычный ход отделяем,
   // только когда строка хода в выборах одна и стоит последней.
   const moves = k.filter(x => typeof x === 'string' && MOVE.test(x))
   const last = moves.length === 1 && k.at(-1) === moves[0] ? moves[0] : null
-  const mid = last ? unplay(S.pos, after.pos, last, c) : null, pos = mid?.pos ?? after.pos
+  const restored = id === 'zero2' && after.line?.at(-1)?.pos
+  const mid = restored && last ? { pos: restored } : last ? unplay(S.pos, after.pos, last, c) : null
+  const pos = mid?.pos ?? after.pos
   const delta = diff(S.pos, pos)
-  const move = mid ? new Sim(pos, last.endsWith('@') ? [{ a: parseSq(last.slice(2, 4)), b: mid.land, owner: c }] : []).move(last) : null
+  const gates = restored ? undefined : mid && last.endsWith('@') ? [{ a: parseSq(last.slice(2, 4)), b: mid.land, owner: c }] : []
+  const move = mid ? new Sim(pos, gates).move(last) : null
   // Взятие умением, по которому могла сработать мина соперника.
   const taken = delta.gone.find(m => { const l = after.pos.pc[m.id].lost; return after.pos.pc[m.id].c !== c && l?.cause === 'capture' && after.pos.pc[l.by]?.c === c })
   const by = taken && after.pos.pc[taken.id].lost.by
@@ -138,6 +160,12 @@ function power(S, after, act, c, viewer) {
   // Снятые умением с доски (укрытые не в счёт): по ним идёт град ударов.
   const kill = delta.gone.filter(m => ['captured', 'erased'].includes(after.pos.pc[m.id].fate)).map(m => m.id)
   const scene = { ...head, squares, ...(kill.length && { kill }) }
+  if (id === 'zero2') {
+    scene.paths = vetoPaths(S,delta,pos)
+    scene.simultaneous = S.sets[S.line.at(-1)?.c] === 'pause'
+    delete scene.kill
+    return { scene, move, hit }
+  }
   if (key === 'gravity') scene.frozen = fresh.filter(f => f.kind === 'freeze').map(f => f.pid)
   // Made in Heaven: промежуточные тихие шаги записаны в act.k даже в живой игре.
   // Воссоздаём их по идентификаторам фигур, не по разнице начала и конца.
@@ -434,16 +462,23 @@ export function timeline(list, mode = 'loud') {
   const D = DUR[mode] ?? DUR.loud
   let first = true
   const all = list.map(p => (p.smash ?? []).map(() => { const g = p.death ? (first ? D.kill : D.kill2) : first ? D.smash : D.smash2; first = false; return g }))
+  let vetoCut = 0
   const lay = () => {
     let t = 0, end = 0
     const items = list.map((p, i) => {
-      const gaps = all[i], base = (D[p.id] ?? 0) + (p.id === 'effectEnd' && p.move ? 150 * D.k : 0)
-      const d = base + gaps.reduce((a, b) => a + b, 0)
+      const gaps = all[i]
+      const base = p.id === 'zero2' && p.delta
+        ? Math.ceil(D.introStar + (vetoTiming(p).end + (p.move ? 470 : 180)) * D.k)
+        : (D[p.id] ?? 0) + (p.id === 'effectEnd' && p.move ? 150 * D.k : 0)
+      const cut = p.id === 'zero2' ? vetoCut : 0
+      const d = base - cut + gaps.reduce((a, b) => a + b, 0)
       if (p.id === 'reveal') { end = Math.max(end, d); return { p, t0: 0, d, gaps } }
       const t0 = t
       end = Math.max(end, t0 + d)
       t = p.id === 'effectEnd' ? t + (p.move ? 150 * D.k : 0) : t0 + d
-      return { p, t0, d, gaps }
+      const item = { p, t0, d, gaps }
+      if (cut) item.scale = D.k * (base - cut - D.introStar) / (base - D.introStar)
+      return item
     })
     return { items, total: Math.round(end) }
   }
@@ -453,6 +488,12 @@ export function timeline(list, mode = 'loud') {
   const flat = all.flatMap((g, i) => g.map((_, j) => [i, j]))
   for (const [i, j] of flat.slice(1).reverse()) { if (out.total <= MAX_SCENE) break; all[i][j] = 0; out = lay() }
   if (out.total > MAX_SCENE && flat.length) { const [i, j] = flat[0]; all[i][j] = Math.max(Math.min(800, all[i][j]), all[i][j] - (out.total - MAX_SCENE)); out = lay() }
+  // После Вето могут быть ещё ворота или подрыв. Ускоряем только сам откат.
+  const veto = out.items.find(x => x.p.id === 'zero2')
+  if (veto && out.total > MAX_SCENE) {
+    vetoCut = Math.min(out.total - MAX_SCENE, Math.max(0, veto.d - D.introStar - 400))
+    out = lay()
+  }
   return out
 }
 

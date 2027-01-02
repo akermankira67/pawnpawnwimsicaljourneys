@@ -55,14 +55,20 @@ const reset = {
   }
 }
 
-// Вето: обнули последнюю очередь соперника (не звёздную). Позиция — как в её начале, эффекты по нынешнему журналу,
+// Вето: обнули последнюю очередь соперника (включая звёздную). Позиция — как в её начале, эффекты по нынешнему журналу,
 // расходы не возвращаются, его ход пропущен, сразу свой обычный ход. Выбор — свой король.
+// Перезапись истории (например, «Взрыв из прошлого») меняет базу хода.
+function vetoTarget(S) {
+  const last = S.line.at(-1)
+  return last?.beforeRewrite ? { ...last, pos: last.beforeRewrite } : last
+}
+
 const veto = {
   say: ['Выберите своего короля, чтобы отменить ход соперника', OPEN],
   past: true,
   list: S => {
-    const c = S.pos.turn, last = S.line.at(-1)
-    if (!last || last.c === c || last.star) return []
+    const c = S.pos.turn, last = vetoTarget(S)
+    if (!last || last.c === c) return []
     const q = markGone({ ...last.pos, fx: alive(last.pos.fx, S.led), turn: c, ply: S.pos.ply, ep: null, hits: [] }, S.led.played)
     delete q.ban
     if (inCheck(q, c)) return []
@@ -79,8 +85,8 @@ export default {
   key: (S, c) => {
     const out = []
     if (S.pos.turn === c) out.push(diedLastTurn(S.pos, c).map(p => p.id + '@' + p.home).join())
-    const last = S.line.at(-1)
-    if ((S.unlock || S.led.open[c]) && last && last.c !== c && !last.star) out.push(last.pos.at.join('.') + '/' + last.pos.fx.map(f => f.eid).join('.'))
+    const last = vetoTarget(S)
+    if ((S.unlock || S.led.open[c]) && last && last.c !== c) out.push(last.pos.at.join('.') + '/' + last.pos.fx.map(f => f.eid).join('.'))
     return out.join('|')
   },
   restore: (S, c, both) => {
@@ -90,8 +96,8 @@ export default {
     if (pos.turn !== c) return false
     if (timer(S, c, 0) && diedLastTurn(pos, c).some(p => 'pnb'.includes(p.t))) return true
     // Вето возвращает всё, что погибло в отменённой очереди.
-    const last = S.line.at(-1)
-    if ((!S.unlock && !S.led.open[c]) || S.side || !last || last.c === c || last.star) return false
+    const last = vetoTarget(S)
+    if ((!S.unlock && !S.led.open[c]) || S.side || !last || last.c === c) return false
     return Object.entries(last.pos.pc).some(([id, p]) => (both || p.c === c) && !p.fate && pos.pc[id]?.fate && pos.pc[id].fate !== 'hidden')
   }
 }

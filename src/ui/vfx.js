@@ -88,7 +88,7 @@ class Run {
     T.mode = mode
     this.slack = []
     let saved = 0
-    for (const { p, t0: planned, d, gaps } of items) {
+    for (const { p, t0: planned, d, gaps, scale } of items) {
       const t0 = planned - saved
       if (dropped && p.move && p.move.from === dropped.s && p.move.exit === undefined && !p.move.hold && list[0] === p && ['effectEnd', 'sideClose', 'boomQuiet'].includes(p.id)) A.jump(p.move.id, p.move.to, 0)
       if (/^speed[012]$/.test(p.id)) {
@@ -110,7 +110,7 @@ class Run {
       A.item = p
       A.lens = [...gaps]
       A.used = []
-      T.frame(t0 + intro, k)
+      T.frame(t0 + intro, scale ?? k)
       const e = T.map(SCENES[p.id](A, p, t0 + intro, side, card))
       T.frame()
       A.item = null

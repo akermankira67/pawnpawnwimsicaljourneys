@@ -77,10 +77,10 @@ test('Локальные наборы звуков', async t => {
   assert.equal(classic.playSample('slam', ctx, bus, 1), true)
 })
 
-test('Stand Rush Dark: в сборку попадают 38 звуков сцен', async () => {
+test('Stand Rush Dark: в сборку попадают 40 звуков сцен', async () => {
   const { standRushDefine } = await import('../scripts/stand-rush.mjs')
   const bank = JSON.parse((await standRushDefine()).STAND_RUSH_WAV)
-  const expected = 'rise whoosh swish chime tail hit punch blast slam shatter click stamp chargeFuse chargeTick chargeArm chargeBoom chargeFizzle chargeRewind timeStop foreSkip foreGlass foreLock foreShatter gateZip gateGulp parallelCloth parallelSnap parallelStitch parallelPage dieCrunch dieBurn dieSnap diePop dieSlash dieDrip dieZap dieSuck dieFade'.split(' ')
+  const expected = 'rise whoosh swish chime tail hit punch blast slam shatter click stamp chargeFuse chargeTick chargeArm chargeBoom chargeFizzle chargeRewind timeStop foreSkip foreGlass foreLock foreShatter gateZip gateGulp parallelCloth parallelSnap parallelStitch parallelPage dieCrunch dieBurn dieSnap diePop dieSlash dieDrip dieZap dieSuck dieFade vetoGlass vetoAppear'.split(' ')
   assert.deepEqual(Object.keys(bank).sort(), expected.sort())
   for (const data of Object.values(bank)) {
     const wav = Buffer.from(data, 'base64')
