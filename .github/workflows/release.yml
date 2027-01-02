@@ -1,14 +1,8 @@
-# Собирает установщик для Windows и APK для Android и публикует оба в одном выпуске v<версия из package.json>.
-# Запуск: тег вида v0.3.0 или кнопка «Run workflow» во вкладке Actions.
-# Задачи идут параллельно; выпуск создаёт та, что закончит первой, вторая догружает свой файл
-# (если обе пытаются создать выпуск одновременно, проигравшая догружает файл в уже созданный).
-# Подпись APK: секреты ANDROID_KEYSTORE_BASE64 + ANDROID_KEYSTORE_PASSWORD (+ ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD);
-# без них — открытый ключ из android/keystore (см. android/keystore/README.md).
+# Однократная сборка снимка 012998a для 0.5.9 при создании ветки выпуска.
 name: Выпуск для Windows и Android
 on:
   push:
-    tags: ['v*']
-  workflow_dispatch:
+    branches: ['release/0.5.9']
 permissions:
   contents: write
 concurrency:
@@ -17,9 +11,12 @@ concurrency:
 jobs:
   windows:
     name: Установщик для Windows
+    if: github.event.created
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 012998a831051d26193cc43f57f0f19f7eeb3bd5
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -36,17 +33,21 @@ jobs:
           FILE=$(ls release/*.exe)
           if gh release view "$V" >/dev/null 2>&1; then
             gh release upload "$V" "$FILE" --clobber
-          elif ! gh release create "$V" "$FILE" --target "$GITHUB_SHA" --title "PawnPawn Whimsical Journeys ${V#v}" --notes-file .github/release-notes.md; then
+          elif ! gh release create "$V" "$FILE" --target "012998a831051d26193cc43f57f0f19f7eeb3bd5" --title "PawnPawn Whimsical Journeys ${V#v}" --notes-file .github/release-notes.md; then
             # Выпуск только что создала параллельная задача — догружаем файл в него.
             sleep 10
             gh release upload "$V" "$FILE" --clobber
           fi
 
   android:
+    needs: windows
     name: APK для Android
+    if: github.event.created
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 012998a831051d26193cc43f57f0f19f7eeb3bd5
       - uses: actions/setup-node@v4
         with:
           node-version: 24 # @capacitor/cli 9 требует Node 24+
@@ -95,7 +96,7 @@ jobs:
           FILE=$(ls release/PawnPawn-Whimsical-Journeys-*.apk)
           if gh release view "$V" >/dev/null 2>&1; then
             gh release upload "$V" "$FILE" --clobber
-          elif ! gh release create "$V" "$FILE" --target "$GITHUB_SHA" --title "PawnPawn Whimsical Journeys ${V#v}" --notes-file .github/release-notes.md; then
+          elif ! gh release create "$V" "$FILE" --target "012998a831051d26193cc43f57f0f19f7eeb3bd5" --title "PawnPawn Whimsical Journeys ${V#v}" --notes-file .github/release-notes.md; then
             # Выпуск только что создала параллельная задача — догружаем файл в него.
             sleep 10
             gh release upload "$V" "$FILE" --clobber
