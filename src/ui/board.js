@@ -99,6 +99,7 @@ export class Board {
     this.justDropped = null
     if (this.drag && !keep.includes(this.drag.piece)) this.drop()
     this.pieces = keep
+    this.statusArt()
     this.position = position
     this.ids = ids
     if (this.badges.some(b => b.kind === 'gates')) this.drawFx()
@@ -302,7 +303,13 @@ export class Board {
     if (zone.length) { const edge = this.outline(zone); out += `<path class="zu" d="${edge}"/><path class="zo z-foe" d="${edge}"/>` }
     this.aim.innerHTML = `<svg viewBox="0 0 800 800"><defs><pattern id="${id}" width="20" height="20" patternUnits="userSpaceOnUse"><path class="hatch" d="M-5 5L5 -5M0 20L20 0M15 25L25 15"/></pattern></defs>${out}<path class="pu" d="${d}"/><path class="po" d="${d}"/></svg>`
   }
-  setBadges(list) { this.badges = list ?? []; this.drawFx() }
+  statusArt() {
+    for (const { s, el } of this.pieces) {
+      el.classList.toggle('weighted', this.badges.some(b => b.sq === s && b.kind === 'freeze'))
+      el.classList.toggle('extracted', this.badges.some(b => b.sq === s && b.kind === 'disc.out'))
+    }
+  }
+  setBadges(list) { this.badges = list ?? []; this.statusArt(); this.drawFx() }
   setZones(list) { this.zones = list ?? []; this.drawFx() }
   setDiff(list) { this.diff = list ?? []; this.drawFx() }
   setTag(tag) {

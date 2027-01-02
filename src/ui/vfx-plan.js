@@ -138,6 +138,7 @@ function power(S, after, act, c, viewer) {
   // Снятые умением с доски (укрытые не в счёт): по ним идёт град ударов.
   const kill = delta.gone.filter(m => ['captured', 'erased'].includes(after.pos.pc[m.id].fate)).map(m => m.id)
   const scene = { ...head, squares, ...(kill.length && { kill }) }
+  if (key === 'gravity') scene.frozen = fresh.filter(f => f.kind === 'freeze').map(f => f.pid)
   // Made in Heaven: промежуточные тихие шаги записаны в act.k даже в живой игре.
   // Воссоздаём их по идентификаторам фигур, не по разнице начала и конца.
   if (key === 'speed' && !move && moves.length > 1) {

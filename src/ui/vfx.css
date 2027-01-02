@@ -28,3 +28,7 @@
 .vs-cobalt { --bd: #3769ED; --sh: #2348b0; --lt: #9fb8ff; --ol: #0e1a40; --cut: #0e1a40; }
 .vs-azure { --bd: #198BD8; --sh: #0f5f99; --lt: #9fd6ff; --ol: #0b1c30; --cut: #0b1c30; }
 .vs-lime { --bd: #B7ED42; --sh: #86b81f; --lt: #e6ffb0; --ol: #262333; --cut: #262333; }
+
+/* Состояние следует за фигурой через публичные метки доски. */
+.piece.weighted > svg { scale: 1.04 .82; transform-origin: 50% 88%; }
+.piece.extracted > svg { filter: grayscale(1) contrast(.75); opacity: .8; }
